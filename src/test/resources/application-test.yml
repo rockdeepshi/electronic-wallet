@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema-h2.sql
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+jwt:
+  secret: 5J8b/WxPY9cQ9f3vL5kR2mN4pQ8sT1uV6xZ3aB7cD0eF1gH2iJ3kL4mN5oP6qR
+  expiration: 86400000
+
+server:
+  port: 8080

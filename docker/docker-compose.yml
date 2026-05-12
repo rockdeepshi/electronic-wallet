@@ -1,0 +1,31 @@
+version: '3.8'
+
+# ============================================================
+# 启动方式：
+#   cd docker && docker-compose --env-file ../.env up -d
+# 或在项目根目录：
+#   docker-compose -f docker/docker-compose.yml --env-file .env up -d
+#
+# 注意：所有敏感参数从 .env 读取，.env 已在 .gitignore 中
+# ============================================================
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: wallet-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE must be set in .env}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER must be set in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD must be set in .env}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+volumes:
+  mysql_data:

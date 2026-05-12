@@ -1,0 +1,39 @@
+# Gitleaks 配置文件
+# 详见 https://github.com/gitleaks/gitleaks
+title = "Electronic Wallet Gitleaks Config"
+
+# 继承默认规则集（会扫描 AWS Key、Private Key、JWT、数据库连接串等）
+[extend]
+useDefault = true
+
+# 自定义规则：检测我们项目中的硬编码秘钥
+[[rules]]
+id = "wallet-jwt-secret"
+description = "Hardcoded JWT secret in application.yml"
+regex = '''(?i)jwt[._-]?secret\s*[:=]\s*["']?[A-Za-z0-9+/=]{20,}["']?'''
+tags = ["jwt", "secret"]
+
+[[rules]]
+id = "wallet-db-password"
+description = "Hardcoded database password"
+regex = '''(?i)(password|passwd|pwd)\s*[:=]\s*["']?[^\s${}"']{6,}["']?'''
+tags = ["password", "database"]
+
+# 允许列表：避免误报
+[allowlist]
+description = "Global allowlist"
+paths = [
+    '''\.gitleaks\.toml''',
+    '''\.env\.example''',
+    '''README\.md''',
+    '''docs/.*\.md''',
+    '''.*test.*\.java''',  # 测试文件中的假秘钥
+]
+
+# 允许 .env.example 中的占位符
+regexes = [
+    '''change-me-to-.*''',
+    '''please-generate-.*''',
+    '''your-.*-here''',
+    '''example-.*''',
+]

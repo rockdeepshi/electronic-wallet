@@ -1,0 +1,159 @@
+package com.wallet.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.wallet.dto.RegisterRequest;
+import com.wallet.dto.LoginRequest;
+import com.wallet.dto.AuthResponse;
+import com.wallet.exception.AuthenticationException;
+import com.wallet.exception.InvalidOperationException;
+import com.wallet.model.User;
+import com.wallet.repository.UserMapper;
+import com.wallet.repository.AccountMapper;
+import com.wallet.security.JwtTokenProvider;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+/**
+ * Unit tests for AuthService.
+ */
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+    @Mock
+    private UserMapper userMapper;
+
+    @Mock
+    private AccountMapper accountMapper;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private JwtTokenProvider jwtTokenProvider;
+
+    @InjectMocks
+    private AuthService authService;
+
+    private RegisterRequest registerRequest;
+    private LoginRequest loginRequest;
+    private User testUser;
+
+    @BeforeEach
+    void setUp() {
+        registerRequest = new RegisterRequest();
+        registerRequest.setUsername("testuser");
+        registerRequest.setPassword("password123");
+
+        loginRequest = new LoginRequest();
+        loginRequest.setUsername("testuser");
+        loginRequest.setPassword("password123");
+
+        testUser = new User();
+        testUser.setId(1L);
+        testUser.setUsername("testuser");
+        testUser.setPassword("encodedPassword");
+    }
+
+    @Test
+    void register_Success() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(passwordEncoder.encode(anyString())).thenReturn("encodedPassword");
+        when(userMapper.insert(any(User.class))).thenReturn(1);
+        when(accountMapper.insert(any())).thenReturn(1);
+        when(jwtTokenProvider.generateToken(anyLong(), anyString())).thenReturn("test-token");
+
+        // When
+        AuthResponse response = authService.register(registerRequest);
+
+        // Then
+        assertNotNull(response);
+        assertEquals("test-token", response.getToken());
+        assertEquals("Bearer", response.getType());
+        assertEquals(1L, response.getUserId());
+        assertEquals("testuser", response.getUsername());
+        verify(userMapper).insert(any(User.class));
+        verify(accountMapper).insert(any());
+    }
+
+    @Test
+    void register_DuplicateUsername_ThrowsException() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
+
+        // When & Then
+        assertThrows(InvalidOperationException.class, () -> authService.register(registerRequest));
+        verify(userMapper, never()).insert(any(User.class));
+    }
+
+    @Test
+    void login_Success() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(true);
+        when(jwtTokenProvider.generateToken(1L, "testuser")).thenReturn("test-token");
+
+        // When
+        AuthResponse response = authService.login(loginRequest);
+
+        // Then
+        assertNotNull(response);
+        assertEquals("test-token", response.getToken());
+        assertEquals(1L, response.getUserId());
+    }
+
+    @Test
+    void login_InvalidPassword_ThrowsException() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
+        when(passwordEncoder.matches("password123", "encodedPassword")).thenReturn(false);
+
+        // When & Then
+        assertThrows(AuthenticationException.class, () -> authService.login(loginRequest));
+    }
+
+    @Test
+    void login_UserNotFound_ThrowsException() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+
+        // When & Then
+        assertThrows(AuthenticationException.class, () -> authService.login(loginRequest));
+    }
+
+    @Test
+    void findByUsername_Success() {
+        // Given
+        when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
+
+        // When
+        User result = authService.findByUsername("testuser");
+
+        // Then
+        assertNotNull(result);
+        assertEquals("testuser", result.getUsername());
+    }
+
+    @Test
+    void findById_Success() {
+        // Given
+        when(userMapper.selectById(1L)).thenReturn(testUser);
+
+        // When
+        User result = authService.findById(1L);
+
+        // Then
+        assertNotNull(result);
+        assertEquals(1L, result.getId());
+    }
+}

@@ -1,0 +1,116 @@
+# ============================================================
+# 秘钥与敏感配置（绝对不能提交）
+# ============================================================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+**/application-prod.yml
+**/application-prod.yaml
+**/application-prod.properties
+
+# ============================================================
+# Java / Maven
+# ============================================================
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+hs_err_pid*
+replay_pid*
+
+# Maven wrapper
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/wrapper/maven-wrapper.properties
+
+# ============================================================
+# IDE
+# ============================================================
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Eclipse
+.classpath
+.project
+.settings/
+.metadata/
+bin/
+tmp/
+*.tmp
+*.bak
+*.swp
+*~.nib
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# NetBeans
+nbproject/private/
+nbbuild/
+dist/
+nbdist/
+.nb-gradle/
+
+# ============================================================
+# 系统文件
+# ============================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# ============================================================
+# 日志与运行时文件
+# ============================================================
+logs/
+*.log
+*.log.*
+spring.log
+application.log
+
+# ============================================================
+# 测试与覆盖率报告
+# ============================================================
+.coverage
+coverage/
+*.cover
+.cache
+htmlcov/
+.tox/
+.pytest_cache/
+jacoco.exec
+pit-reports/
+dependency-check-report.html
+
+# ============================================================
+# Docker
+# ============================================================
+docker/data/
+docker/mysql_data/
+
+# ============================================================
+# 临时文件
+# ============================================================
+*.tmp
+*.temp
+tmp/
+temp/

@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:performancedb;DB_CLOSE_DELAY=-1;MODE=MySQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: false
+
+jwt:
+  secret: 5J8b/WxPY9cQ9f3vL5kR2mN4pQ8sT1uV6xZ3aB7cD0eF1gH2iJ3kL4mN5oP6qR
+  expiration: 86400000
+
+server:
+  port: 0  # Random port for testing
