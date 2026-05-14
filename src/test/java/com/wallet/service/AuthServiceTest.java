@@ -69,9 +69,13 @@ class AuthServiceTest {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(passwordEncoder.encode(anyString())).thenReturn("encodedPassword");
-        when(userMapper.insert(any(User.class))).thenReturn(1);
+        when(userMapper.insert(any(User.class))).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            user.setId(1L);
+            return 1;
+        });
         when(accountMapper.insert(any())).thenReturn(1);
-        when(jwtTokenProvider.generateToken(anyLong(), anyString())).thenReturn("test-token");
+        when(jwtTokenProvider.generateToken(1L, "testuser")).thenReturn("test-token");
 
         // When
         AuthResponse response = authService.register(registerRequest);

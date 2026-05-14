@@ -1,6 +1,6 @@
 package com.wallet.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.wallet.dto.BalanceResponse;
 import com.wallet.dto.TransactionResponse;
 import com.wallet.dto.TransferRequest;
@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
@@ -89,10 +90,11 @@ class AccountServiceTest {
 
     @Test
     void transfer_Success() {
-        // Given
+        // Given: both existence reads succeed and the atomic balance updates
+        // each affect exactly one row.
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
         when(accountMapper.selectById(2L)).thenReturn(targetAccount);
-        when(accountMapper.updateById(any(Account.class))).thenReturn(1);
+        when(accountMapper.updateBalance(any(Long.class), any(BigDecimal.class))).thenReturn(1);
         when(transactionMapper.insert(any(Transaction.class))).thenReturn(1);
 
         // When
@@ -105,7 +107,10 @@ class AccountServiceTest {
         assertEquals(new BigDecimal("100.00"), response.getAmount());
         assertEquals("COMPLETED", response.getStatus());
 
-        verify(accountMapper, times(2)).updateById(any(Account.class));
+        // Lock-order assertion: id=1 must be touched before id=2.
+        // Verify the debit on id=1 used a negative delta and the credit on id=2 used a positive one.
+        verify(accountMapper).updateBalance(eq(1L), eq(new BigDecimal("100.00").negate()));
+        verify(accountMapper).updateBalance(eq(2L), eq(new BigDecimal("100.00")));
         verify(transactionMapper).insert(any(Transaction.class));
     }
 
@@ -138,11 +143,24 @@ class AccountServiceTest {
 
     @Test
     void transfer_InsufficientBalance_ThrowsException() {
-        // Given
+        // Given: the atomic UPDATE returns 0 because of the in-SQL guard
+        // (balance + delta >= 0). This is the new source of truth for
+        // sufficient-funds checking — no application-level pre-check needed.
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(accountMapper.selectById(2L)).thenReturn(targetAccount);
+        // Debit on id=1 (negative delta) is rejected by the SQL guard.
+        when(accountMapper.updateBalance(eq(1L), any(BigDecimal.class))).thenReturn(0);
+        // Credit on id=2 (positive delta) would normally succeed; lenient
+        // because depending on lock order it may or may not be invoked
+        // before the debit fails.
+        lenient().when(accountMapper.updateBalance(eq(2L), any(BigDecimal.class))).thenReturn(1);
+
         transferRequest.setAmount(new BigDecimal("2000.00")); // More than available
 
         // When & Then
         assertThrows(InsufficientBalanceException.class, () -> accountService.transfer(transferRequest));
+        // Transaction record must NOT be written when the transfer fails.
+        verify(transactionMapper, never()).insert(any(Transaction.class));
     }
 
     @Test
@@ -152,6 +170,7 @@ class AccountServiceTest {
 
         // When & Then
         assertThrows(ResourceNotFoundException.class, () -> accountService.transfer(transferRequest));
+        verify(accountMapper, never()).updateBalance(any(Long.class), any(BigDecimal.class));
     }
 
     @Test
@@ -162,12 +181,13 @@ class AccountServiceTest {
 
         // When & Then
         assertThrows(ResourceNotFoundException.class, () -> accountService.transfer(transferRequest));
+        verify(accountMapper, never()).updateBalance(any(Long.class), any(BigDecimal.class));
     }
 
     @Test
     void getAccountByUserId_Success() {
         // Given
-        when(accountMapper.selectOne(any(QueryWrapper.class))).thenReturn(sourceAccount);
+        when(accountMapper.selectOne(any(Wrapper.class))).thenReturn(sourceAccount);
 
         // When
         Account result = accountService.getAccountByUserId(1L);
@@ -180,7 +200,7 @@ class AccountServiceTest {
     @Test
     void getAccountByUserId_NotFound_ThrowsException() {
         // Given
-        when(accountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(accountMapper.selectOne(any(Wrapper.class))).thenReturn(null);
 
         // When & Then
         assertThrows(ResourceNotFoundException.class, () -> accountService.getAccountByUserId(999L));

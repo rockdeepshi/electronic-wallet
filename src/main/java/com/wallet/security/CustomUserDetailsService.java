@@ -1,5 +1,6 @@
 package com.wallet.security;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.wallet.model.User;
 import com.wallet.repository.UserMapper;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -25,8 +26,7 @@ public class CustomUserDetailsService implements UserDetailsService {
     @Override
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
         User user = userMapper.selectOne(
-                com.baomidou.mybatisplus.core.query.QueryWrapper.of(User.class)
-                        .eq("username", username)
+                new QueryWrapper<User>().eq("username", username)
         );
 
         if (user == null) {
