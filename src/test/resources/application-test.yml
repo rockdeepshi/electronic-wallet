@@ -9,6 +9,9 @@ spring:
       mode: always
       schema-locations: classpath:schema-h2.sql
 
+  flyway:
+    enabled: false
+
   jpa:
     hibernate:
       ddl-auto: none

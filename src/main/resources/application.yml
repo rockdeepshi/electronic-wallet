@@ -14,8 +14,13 @@ spring:
 
   sql:
     init:
-      mode: always
-      schema-locations: classpath:schema.sql
+      # Never run schema.sql automatically in main profiles. Schema changes are managed by Flyway.
+      mode: never
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
 
 mybatis-plus:
   configuration:
@@ -37,3 +42,27 @@ logging:
   level:
     com.wallet: ${LOG_LEVEL_APP:INFO}
     org.springframework.security: ${LOG_LEVEL_SECURITY:INFO}
+
+# Spring Boot Actuator + Micrometer Prometheus
+# - /actuator/health      : liveness/readiness probe
+# - /actuator/prometheus  : scrape endpoint for Prometheus (used together with k6 perf tests)
+# - /actuator/metrics     : human-readable metrics summary
+# Security note: in prod, restrict actuator endpoints behind an internal network
+# or auth filter — DO NOT expose /actuator/* to the public internet.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5, 0.95, 0.99

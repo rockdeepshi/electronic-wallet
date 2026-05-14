@@ -1,17 +1,35 @@
+# ============================================================
+# Profile: testcontainers
+# ------------------------------------------------------------
+# 用于"真" MySQL 集成测试。spring.datasource.url/username/password
+# 在 AbstractMySqlIntegrationTest 中通过 @DynamicPropertySource
+# 由 Testcontainers 启动的 MySQL 容器动态注入，因此这里不写。
+# ============================================================
 spring:
-  datasource:
-    url: jdbc:h2:mem:performancedb;DB_CLOSE_DELAY=-1;MODE=MySQL
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+  sql:
+    init:
+      mode: never
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    clean-disabled: false
 
 mybatis-plus:
   configuration:
-    map-underscore-to-camel-case: false
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
+# 测试用固定密钥，长度满足 jjwt 256-bit 要求
 jwt:
   secret: 5J8b/WxPY9cQ9f3vL5kR2mN4pQ8sT1uV6xZ3aB7cD0eF1gH2iJ3kL4mN5oP6qR
   expiration: 86400000
 
 server:
-  port: 0  # Random port for testing
+  port: 0   # random port to allow parallel test execution
+
+logging:
+  level:
+    com.wallet: INFO
+    org.testcontainers: INFO
+    com.github.dockerjava: WARN

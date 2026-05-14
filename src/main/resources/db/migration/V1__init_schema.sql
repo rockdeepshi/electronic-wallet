@@ -1,7 +1,5 @@
--- Create database schema
-DROP TABLE IF EXISTS transactions;
-DROP TABLE IF EXISTS accounts;
-DROP TABLE IF EXISTS users;
+-- Initial schema managed by Flyway.
+-- Never put DROP TABLE statements in production migrations.
 
 CREATE TABLE users (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -18,7 +16,7 @@ CREATE TABLE accounts (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     version BIGINT DEFAULT 0,
-    FOREIGN KEY (user_id) REFERENCES users(id)
+    CONSTRAINT fk_accounts_user FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
 CREATE TABLE transactions (
@@ -28,11 +26,10 @@ CREATE TABLE transactions (
     amount DECIMAL(15, 2) NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (from_account_id) REFERENCES accounts(id),
-    FOREIGN KEY (to_account_id) REFERENCES accounts(id)
+    CONSTRAINT fk_transactions_from_account FOREIGN KEY (from_account_id) REFERENCES accounts(id),
+    CONSTRAINT fk_transactions_to_account FOREIGN KEY (to_account_id) REFERENCES accounts(id)
 );
 
--- Create indexes
 CREATE INDEX idx_accounts_user_id ON accounts(user_id);
 CREATE INDEX idx_transactions_from ON transactions(from_account_id);
 CREATE INDEX idx_transactions_to ON transactions(to_account_id);
