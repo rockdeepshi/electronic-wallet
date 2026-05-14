@@ -24,7 +24,8 @@ if ! command -v gitleaks &> /dev/null; then
     exit 0
 fi
 
-gitleaks protect --staged --verbose --redact
+# 注意：gitleaks v8.19+ 已废弃 `protect` 子命令，改用 `git --staged`
+gitleaks git --staged --verbose --redact --no-banner
 if [ $? -ne 0 ]; then
     echo ""
     echo "❌ 检测到疑似秘钥！提交已被阻止。"

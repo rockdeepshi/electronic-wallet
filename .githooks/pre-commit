@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# pre-commit hook: scan staged changes for leaked secrets via gitleaks.
+#
+# To enable for this repo (one-time setup, per developer):
+#   git config core.hooksPath .githooks
+#
+# To bypass (DO NOT USE for real secrets — only for emergencies):
+#   git commit --no-verify
+#
+# Install gitleaks:
+#   brew install gitleaks      # macOS
+#   # or: https://github.com/gitleaks/gitleaks/releases
+
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo ""
+    echo "  WARNING: gitleaks is not installed — skipping secret scan."
+    echo "  Install with:  brew install gitleaks"
+    echo "  (Hook is non-blocking when gitleaks is missing, but CI WILL block.)"
+    echo ""
+    exit 0
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+CONFIG="${REPO_ROOT}/.gitleaks.toml"
+
+echo "[pre-commit] Running gitleaks on staged changes..."
+if ! gitleaks protect --staged --config "${CONFIG}" --redact --verbose; then
+    cat <<'EOF'
+
+  ===================================================================
+   gitleaks BLOCKED this commit — possible secret leak detected.
+
+   Action required:
+     1. Review the offending file & remove the secret.
+     2. If it is a TRUE FALSE POSITIVE, add an allowlist entry to
+        .gitleaks.toml with a clear justification.
+     3. If the secret was REAL: REVOKE it immediately at the source
+        (cloud console, KMS, etc.) — even after removal it remains
+        in your local index until the staging area is reset.
+   ===================================================================
+
+EOF
+    exit 1
+fi
+
+echo "[pre-commit] gitleaks: clean."
+exit 0

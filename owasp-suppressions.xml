@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppression file.
+
+  Use this file to suppress false positives or accepted risks discovered by
+    mvn dependency-check:check
+  (or)
+    mvn verify -Psecurity-scan
+
+  Each <suppress> entry should include a clear notes block explaining WHY the
+  CVE is suppressed (e.g. "not exploitable in our usage", "accepted risk
+  pending upgrade by 2026-Q3", etc.).
+
+  Template (uncomment & adapt):
+
+  <suppress>
+      <notes><![CDATA[
+        CVE-XXXX-YYYY: false positive — vulnerable code path is not reachable
+        because we do not call FooBar.deserialize() with untrusted input.
+      ]]></notes>
+      <packageUrl regex="true">^pkg:maven/com\.example/foo-lib@.*$</packageUrl>
+      <cve>CVE-XXXX-YYYY</cve>
+  </suppress>
+
+  See: https://jeremylong.github.io/DependencyCheck/general/suppression.html
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+</suppressions>

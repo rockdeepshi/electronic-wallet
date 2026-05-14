@@ -13,6 +13,12 @@
         <property name="fileNamePattern" value="module\-info\.java$"/>
     </module>
 
+    <!-- Spring Boot entrypoint is a configuration class, not a utility class. -->
+    <module name="SuppressionSingleFilter">
+        <property name="checks" value="HideUtilityClassConstructor"/>
+        <property name="files" value="WalletApplication\.java"/>
+    </module>
+
     <!-- TreeWalker Checks -->
     <module name="TreeWalker">
         <!-- Naming Conventions -->

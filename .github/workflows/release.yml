@@ -1,0 +1,202 @@
+# =============================================================
+# Release Pipeline — electronic-wallet
+# -------------------------------------------------------------
+# Manual CD workflow for staging/production releases.
+#
+# Design principles:
+#   1. Re-verify the release candidate before any release action.
+#   2. Build and push an immutable image to GHCR.
+#   3. Run Flyway migration as a release step, not in PR CI.
+#   4. Use GitHub Environments for approval gates and scoped secrets.
+#   5. Serialize releases per environment to avoid concurrent DB migrations.
+#
+# Required environment secrets:
+#   - DB_MIGRATION_URL       JDBC URL, e.g. jdbc:mysql://host:3306/wallet_db?useSSL=true&serverTimezone=UTC
+#   - DB_MIGRATION_USER      DB account allowed to run DDL migrations
+#   - DB_MIGRATION_PASSWORD  DB migration account password
+#
+# Optional environment secret:
+#   - DEPLOY_WEBHOOK_URL     If provided, called after image push + migration.
+#                            If absent, the workflow stops after publishing image and migrating DB.
+# =============================================================
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Target GitHub Environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      image_tag:
+        description: Image tag to publish. Leave empty to use the commit SHA.
+        required: false
+        type: string
+      run_migration:
+        description: Run Flyway migration against the target environment database
+        required: true
+        type: boolean
+        default: true
+      deploy_app:
+        description: Call DEPLOY_WEBHOOK_URL after image push and migration
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  JAVA_VERSION: '17'
+  MAVEN_OPTS: "-Dorg.slf4j.simpleLogger.showDateTime=true -Djansi.passthrough=true"
+  MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version"
+  IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}/wallet-app
+  FLYWAY_IMAGE: flyway/flyway:10.20.1
+
+concurrency:
+  group: release-${{ inputs.target_environment }}
+  cancel-in-progress: false
+
+jobs:
+  verify-release-candidate:
+    name: Verify Release Candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard production releases
+        run: |
+          if [ '${{ inputs.target_environment }}' = 'production' ] && [ '${{ github.ref }}' != 'refs/heads/main' ]; then
+            echo 'Production releases must be dispatched from the main branch.'
+            exit 1
+          fi
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
+
+      - name: Verify Docker is available
+        run: docker version
+
+      # Re-run the same safety gate as CI before release actions.
+      # Flyway migration is validated against a disposable Testcontainers MySQL here.
+      - name: Run tests and migration validation
+        run: |
+          mvn $MAVEN_CLI_OPTS verify \
+            -Dtest='com.wallet.integration.**,com.wallet.e2e.**,com.wallet.**Test' \
+            -DfailIfNoTests=false
+
+  build-and-push-image:
+    name: Build and Push Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: verify-release-candidate
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: meta
+        run: |
+          TAG='${{ inputs.image_tag }}'
+          if [ -z "$TAG" ]; then
+            TAG='${{ github.sha }}'
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_REPOSITORY}:$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  migrate-database:
+    name: Flyway Database Migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build-and-push-image
+    if: ${{ inputs.run_migration }}
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify migration secrets
+        env:
+          DB_MIGRATION_URL: ${{ secrets.DB_MIGRATION_URL }}
+          DB_MIGRATION_USER: ${{ secrets.DB_MIGRATION_USER }}
+          DB_MIGRATION_PASSWORD: ${{ secrets.DB_MIGRATION_PASSWORD }}
+        run: |
+          test -n "$DB_MIGRATION_URL" || (echo "DB_MIGRATION_URL is required" && exit 1)
+          test -n "$DB_MIGRATION_USER" || (echo "DB_MIGRATION_USER is required" && exit 1)
+          test -n "$DB_MIGRATION_PASSWORD" || (echo "DB_MIGRATION_PASSWORD is required" && exit 1)
+
+      # This step touches the target environment database.
+      # Protect staging/production via GitHub Environment approvals and scoped secrets.
+      - name: Run Flyway migrate
+        env:
+          DB_MIGRATION_URL: ${{ secrets.DB_MIGRATION_URL }}
+          DB_MIGRATION_USER: ${{ secrets.DB_MIGRATION_USER }}
+          DB_MIGRATION_PASSWORD: ${{ secrets.DB_MIGRATION_PASSWORD }}
+        run: |
+          docker run --rm \
+            -v "$PWD/src/main/resources/db/migration:/flyway/sql:ro" \
+            "$FLYWAY_IMAGE" \
+            -url="$DB_MIGRATION_URL" \
+            -user="$DB_MIGRATION_USER" \
+            -password="$DB_MIGRATION_PASSWORD" \
+            -connectRetries=60 \
+            -validateMigrationNaming=true \
+            migrate
+
+  deploy:
+    name: Deploy Application
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs:
+      - build-and-push-image
+      - migrate-database
+    if: ${{ always() && inputs.deploy_app && needs.build-and-push-image.result == 'success' && (needs.migrate-database.result == 'success' || needs.migrate-database.result == 'skipped') }}
+    environment: ${{ inputs.target_environment }}
+    steps:
+      - name: Call deploy webhook if configured
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          IMAGE: ${{ needs.build-and-push-image.outputs.image }}
+          TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
+        run: |
+          if [ -z "$DEPLOY_WEBHOOK_URL" ]; then
+            echo "No DEPLOY_WEBHOOK_URL configured. Image is ready: $IMAGE"
+            echo "Add a platform-specific deploy step here, or configure DEPLOY_WEBHOOK_URL."
+            exit 0
+          fi
+
+          curl -fsS -X POST "$DEPLOY_WEBHOOK_URL" \
+            -H 'Content-Type: application/json' \
+            -d "{\"image\":\"$IMAGE\",\"environment\":\"$TARGET_ENVIRONMENT\"}"

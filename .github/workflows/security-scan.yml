@@ -1,3 +1,12 @@
+# =============================================================
+# Security Scan — electronic-wallet
+# -------------------------------------------------------------
+# Security gates separated from the main CI pipeline:
+#   1. Secret scanning: Gitleaks + TruffleHog
+#   2. SCA: OWASP Dependency-Check for third-party CVEs
+#   3. SAST: CodeQL for source-code security analysis
+#   4. Container image scan: Trivy
+# =============================================================
 name: Security Scan
 
 on:
@@ -9,30 +18,39 @@ on:
     - cron: '0 0 * * 0'  # Weekly on Sunday
   workflow_dispatch:
 
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+  packages: read
+
+env:
+  JAVA_VERSION: '17'
+  MAVEN_CLI_OPTS: '--batch-mode --errors --fail-at-end --show-version'
+
 jobs:
   # ----------------------------------------------------------
-  # 秘钥泄露扫描：扫描整个 git 历史，防止任何秘钥被提交
+  # Secret leak scanning: scans the full git history.
   # ----------------------------------------------------------
   gitleaks:
     name: Secret Leak Detection (Gitleaks)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # 必须拉取完整历史以扫描所有 commit
+          fetch-depth: 0
 
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # ----------------------------------------------------------
-  # TruffleHog：另一款秘钥扫描工具，与 gitleaks 互补
-  # ----------------------------------------------------------
   trufflehog:
     name: Secret Scan (TruffleHog)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -47,10 +65,15 @@ jobs:
           head: HEAD
           extra_args: --only-verified
 
+  # ----------------------------------------------------------
+  # SCA: third-party dependency CVE scanning.
+  # The Maven plugin fails the build on CVSS >= 7 via pom.xml.
+  # Optional secret: NVD_API_KEY to avoid public NVD rate limits.
+  # ----------------------------------------------------------
   dependency-check:
-    name: OWASP Dependency Scan
+    name: OWASP Dependency Scan (SCA)
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -58,48 +81,93 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache: 'maven'
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
 
-      - name: OWASP Dependency Check
-        run: mvn org.owasp:dependency-check-maven:check
+      - name: Cache OWASP Dependency-Check data
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: dependency-check-data-${{ runner.os }}-${{ hashFiles('pom.xml') }}
+          restore-keys: |
+            dependency-check-data-${{ runner.os }}-
 
-      - name: Upload Report
+      - name: OWASP Dependency-Check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: |
+          if [ -n "$NVD_API_KEY" ]; then
+            mvn $MAVEN_CLI_OPTS org.owasp:dependency-check-maven:check -DnvdApiKey="$NVD_API_KEY"
+          else
+            mvn $MAVEN_CLI_OPTS org.owasp:dependency-check-maven:check
+          fi
+
+      - name: Upload OWASP Dependency-Check reports
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: dependency-check-report
-          path: target/dependency-check-report/
+          path: |
+            target/dependency-check-report.html
+            target/dependency-check-report.json
 
-      - name: Fail on critical vulnerabilities
-        if: always()
-        run: |
-          if grep -q 'cvssScore="[^0-8][0-9]' dependency-check-report.xml 2>/dev/null; then
-            echo "Critical vulnerabilities found!"
-            exit 1
-          fi
+  # ----------------------------------------------------------
+  # SAST: CodeQL scans application source code for vulnerable patterns.
+  # Results are uploaded to GitHub Code Scanning.
+  # ----------------------------------------------------------
+  codeql:
+    name: SAST (CodeQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
 
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          queries: security-extended,security-and-quality
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+
+  # ----------------------------------------------------------
+  # Container image vulnerability scanning.
+  # ----------------------------------------------------------
   trivy-scan:
     name: Trivy Container Scan
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Build Docker image
-        run: |
-          docker build -t wallet-app:${{ github.sha }} .
+        run: docker build -t wallet-app:${{ github.sha }} .
 
       - name: Run Trivy
         uses: aquasecurity/trivy-action@master
         with:
-          image-ref: 'wallet-app:${{ github.sha }}'
-          format: 'sarif'
-          output: 'trivy-results.sarif'
-          severity: 'CRITICAL,HIGH'
+          image-ref: wallet-app:${{ github.sha }}
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          exit-code: '1'
 
       - name: Upload Trivy results
-        uses: github/codeql-action/upload-sarif@v2
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
         with:
-          sarif_file: 'trivy-results.sarif'
+          sarif_file: trivy-results.sarif
