@@ -6,6 +6,7 @@ import com.wallet.dto.LoginRequest;
 import com.wallet.dto.AuthResponse;
 import com.wallet.exception.AuthenticationException;
 import com.wallet.exception.InvalidOperationException;
+import com.wallet.model.Account;
 import com.wallet.model.User;
 import com.wallet.repository.UserMapper;
 import com.wallet.repository.AccountMapper;
@@ -13,6 +14,7 @@ import com.wallet.security.JwtTokenProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -86,8 +88,17 @@ class AuthServiceTest {
         assertEquals("Bearer", response.getType());
         assertEquals(1L, response.getUserId());
         assertEquals("testuser", response.getUsername());
-        verify(userMapper).insert(any(User.class));
-        verify(accountMapper).insert(any());
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userMapper).insert(userCaptor.capture());
+        assertEquals("testuser", userCaptor.getValue().getUsername());
+        assertEquals("encodedPassword", userCaptor.getValue().getPassword());
+
+        ArgumentCaptor<Account> accountCaptor = ArgumentCaptor.forClass(Account.class);
+        verify(accountMapper).insert(accountCaptor.capture());
+        assertEquals(1L, accountCaptor.getValue().getUserId());
+        assertEquals(java.math.BigDecimal.ZERO, accountCaptor.getValue().getBalance());
+        assertEquals("CNY", accountCaptor.getValue().getCurrency());
     }
 
     @Test
