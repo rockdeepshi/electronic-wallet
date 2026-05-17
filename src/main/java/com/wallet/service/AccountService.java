@@ -1,22 +1,31 @@
 package com.wallet.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wallet.cache.TransactionFirstPageCache;
 import com.wallet.dto.BalanceResponse;
 import com.wallet.dto.CursorPageResponse;
 import com.wallet.dto.TransferRequest;
 import com.wallet.dto.TransactionResponse;
+import com.wallet.event.TransferCompletedEvent;
 import com.wallet.exception.InsufficientBalanceException;
 import com.wallet.exception.InvalidOperationException;
 import com.wallet.exception.ResourceNotFoundException;
 import com.wallet.model.Account;
 import com.wallet.model.Transaction;
+import com.wallet.outbox.OutboxEvent;
+import com.wallet.outbox.OutboxEventMapper;
 import com.wallet.repository.AccountMapper;
 import com.wallet.repository.TransactionMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Service for account and transfer operations.
@@ -26,10 +35,23 @@ public class AccountService {
 
     private final AccountMapper accountMapper;
     private final TransactionMapper transactionMapper;
+    private final TransactionFirstPageCache firstPageCache;
+    private final OutboxEventMapper outboxEventMapper;
+    private final ApplicationEventPublisher eventPublisher;
+    private final ObjectMapper objectMapper;
 
-    public AccountService(AccountMapper accountMapper, TransactionMapper transactionMapper) {
+    public AccountService(AccountMapper accountMapper,
+                          TransactionMapper transactionMapper,
+                          TransactionFirstPageCache firstPageCache,
+                          OutboxEventMapper outboxEventMapper,
+                          ApplicationEventPublisher eventPublisher,
+                          ObjectMapper objectMapper) {
         this.accountMapper = accountMapper;
         this.transactionMapper = transactionMapper;
+        this.firstPageCache = firstPageCache;
+        this.outboxEventMapper = outboxEventMapper;
+        this.eventPublisher = eventPublisher;
+        this.objectMapper = objectMapper;
     }
 
     public BalanceResponse getBalance(Long accountId) {
@@ -114,6 +136,35 @@ public class AccountService {
         transaction.setStatus(Transaction.Status.COMPLETED.name());
         transactionMapper.insert(transaction);
 
+        // Write outbox event in the same transaction for Debezium CDC → Kafka.
+        // Reliable notification is required, so any failure here must propagate
+        // and roll back the whole transfer transaction.
+        String eventId = UUID.randomUUID().toString();
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(new TransferCompletedEvent(
+                    eventId, transaction.getId(), fromId, toId, amount,
+                    Transaction.Status.COMPLETED.name(), "TRANSFER_COMPLETED"
+            ));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Failed to serialize transfer outbox event", e);
+        }
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setEventId(eventId);
+        outboxEvent.setAggregateType("TRANSFER");
+        outboxEvent.setAggregateId(String.valueOf(transaction.getId()));
+        outboxEvent.setEventType("TRANSFER_COMPLETED");
+        outboxEvent.setPayload(payload);
+        outboxEvent.setStatus("PENDING");
+        outboxEvent.setCreatedAt(LocalDateTime.now());
+        outboxEventMapper.insert(outboxEvent);
+
+        // Publish spring event for AFTER_COMMIT cache invalidation
+        eventPublisher.publishEvent(new TransferCompletedEvent(
+                null, transaction.getId(), fromId, toId, amount,
+                Transaction.Status.COMPLETED.name(), "TRANSFER_COMPLETED"
+        ));
+
         return new TransactionResponse(
                 transaction.getId(),
                 transaction.getFromAccountId(),
@@ -182,6 +233,14 @@ public class AccountService {
         // a giant LIMIT reach the DB.
         int effectiveSize = Math.max(1, Math.min(size, MAX_PAGE_SIZE));
 
+        // Cache-Aside: only cache the first page (cursor == null)
+        if (cursor == null) {
+            CursorPageResponse<TransactionResponse> cached = firstPageCache.get(accountId, effectiveSize);
+            if (cached != null) {
+                return cached;
+            }
+        }
+
         // Fetch one extra row to cheaply detect whether more pages exist,
         // without doing a separate COUNT(*) query.
         LambdaQueryWrapper<Transaction> wrapper = new LambdaQueryWrapper<Transaction>()
@@ -207,7 +266,15 @@ public class AccountService {
                 .toList();
 
         Long nextCursor = hasMore ? pageRows.get(pageRows.size() - 1).getId() : null;
-        return new CursorPageResponse<>(items, nextCursor, hasMore);
+        CursorPageResponse<TransactionResponse> result =
+                new CursorPageResponse<>(items, nextCursor, hasMore);
+
+        // Write first page back to cache
+        if (cursor == null) {
+            firstPageCache.put(accountId, effectiveSize, result);
+        }
+
+        return result;
     }
 
     public Account getAccountByUserId(Long userId) {

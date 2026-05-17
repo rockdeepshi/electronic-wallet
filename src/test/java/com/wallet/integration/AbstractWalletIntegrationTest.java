@@ -35,6 +35,8 @@ public abstract class AbstractWalletIntegrationTest extends AbstractMySqlIntegra
     @BeforeEach
     protected void resetBusinessTables() {
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
+        jdbcTemplate.execute("TRUNCATE TABLE processed_event");
+        jdbcTemplate.execute("TRUNCATE TABLE outbox_event");
         jdbcTemplate.execute("TRUNCATE TABLE transactions");
         jdbcTemplate.execute("TRUNCATE TABLE accounts");
         jdbcTemplate.execute("TRUNCATE TABLE users");

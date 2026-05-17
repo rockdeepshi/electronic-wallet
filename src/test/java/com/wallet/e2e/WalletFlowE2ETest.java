@@ -73,6 +73,18 @@ class WalletFlowE2ETest extends AbstractWalletIntegrationTest {
         assertThat(aliceTransactions.get("items")).hasSize(1);
         assertThat(aliceTransactions.get("items").get(0).get("id").asLong()).isEqualTo(transferJson.get("id").asLong());
         assertThat(aliceTransactions.get("hasMore").asBoolean()).isFalse();
+
+        String outboxPayload = jdbcTemplate.queryForObject(
+                "SELECT payload FROM outbox_event WHERE aggregate_id = ? AND event_type = ?",
+                String.class,
+                transferJson.get("id").asText(),
+                "TRANSFER_COMPLETED");
+        JsonNode outboxEvent = objectMapper.readTree(outboxPayload);
+        assertThat(outboxEvent.get("eventId").asText()).isNotBlank();
+        assertThat(outboxEvent.get("transactionId").asLong()).isEqualTo(transferJson.get("id").asLong());
+        assertThat(outboxEvent.get("fromAccountId").asLong()).isEqualTo(aliceAccount.getId());
+        assertThat(outboxEvent.get("toAccountId").asLong()).isEqualTo(bobAccount.getId());
+        assertThat(outboxEvent.get("eventType").asText()).isEqualTo("TRANSFER_COMPLETED");
     }
 
     @Test

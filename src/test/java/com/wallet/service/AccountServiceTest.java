@@ -1,24 +1,34 @@
 package com.wallet.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wallet.cache.TransactionFirstPageCache;
 import com.wallet.dto.BalanceResponse;
+import com.wallet.dto.CursorPageResponse;
 import com.wallet.dto.TransactionResponse;
 import com.wallet.dto.TransferRequest;
+import com.wallet.event.TransferCompletedEvent;
 import com.wallet.exception.InsufficientBalanceException;
 import com.wallet.exception.InvalidOperationException;
 import com.wallet.exception.ResourceNotFoundException;
 import com.wallet.model.Account;
 import com.wallet.model.Transaction;
+import com.wallet.outbox.OutboxEvent;
+import com.wallet.outbox.OutboxEventMapper;
 import com.wallet.repository.AccountMapper;
 import com.wallet.repository.TransactionMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,7 +47,17 @@ class AccountServiceTest {
     @Mock
     private TransactionMapper transactionMapper;
 
-    @InjectMocks
+    @Mock
+    private TransactionFirstPageCache firstPageCache;
+
+    @Mock
+    private OutboxEventMapper outboxEventMapper;
+
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     private AccountService accountService;
 
     private Account sourceAccount;
@@ -62,6 +82,14 @@ class AccountServiceTest {
         transferRequest.setFromAccountId(1L);
         transferRequest.setToAccountId(2L);
         transferRequest.setAmount(new BigDecimal("100.00"));
+
+        accountService = new AccountService(
+                accountMapper,
+                transactionMapper,
+                firstPageCache,
+                outboxEventMapper,
+                eventPublisher,
+                objectMapper);
     }
 
     @Test
@@ -95,7 +123,7 @@ class AccountServiceTest {
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
         when(accountMapper.selectById(2L)).thenReturn(targetAccount);
         when(accountMapper.updateBalance(any(Long.class), any(BigDecimal.class))).thenReturn(1);
-        when(transactionMapper.insert(any(Transaction.class))).thenReturn(1);
+        stubTransactionInsert(100L);
 
         // When
         TransactionResponse response = accountService.transfer(transferRequest);
@@ -108,9 +136,93 @@ class AccountServiceTest {
         assertEquals("COMPLETED", response.getStatus());
 
         // Lock-order assertion: id=1 must be touched before id=2.
-        // Verify the debit on id=1 used a negative delta and the credit on id=2 used a positive one.
-        verify(accountMapper).updateBalance(eq(1L), eq(new BigDecimal("100.00").negate()));
-        verify(accountMapper).updateBalance(eq(2L), eq(new BigDecimal("100.00")));
+        InOrder inOrder = inOrder(accountMapper);
+        inOrder.verify(accountMapper).updateBalance(1L, new BigDecimal("100.00").negate());
+        inOrder.verify(accountMapper).updateBalance(2L, new BigDecimal("100.00"));
+        verify(transactionMapper).insert(any(Transaction.class));
+    }
+
+    @Test
+    void transfer_Success_WritesOutboxEventAndPublishesAfterCommitEvent() throws Exception {
+        // Given
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(accountMapper.selectById(2L)).thenReturn(targetAccount);
+        when(accountMapper.updateBalance(any(Long.class), any(BigDecimal.class))).thenReturn(1);
+        stubTransactionInsert(100L);
+
+        // When
+        accountService.transfer(transferRequest);
+
+        // Then
+        ArgumentCaptor<OutboxEvent> outboxCaptor = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxEventMapper).insert(outboxCaptor.capture());
+        OutboxEvent outboxEvent = outboxCaptor.getValue();
+        assertNotNull(outboxEvent.getEventId());
+        assertEquals("TRANSFER", outboxEvent.getAggregateType());
+        assertEquals("100", outboxEvent.getAggregateId());
+        assertEquals("TRANSFER_COMPLETED", outboxEvent.getEventType());
+        assertEquals("PENDING", outboxEvent.getStatus());
+        assertNotNull(outboxEvent.getCreatedAt());
+
+        JsonNode payload = objectMapper.readTree(outboxEvent.getPayload());
+        assertEquals(outboxEvent.getEventId(), payload.get("eventId").asText());
+        assertEquals(100L, payload.get("transactionId").asLong());
+        assertEquals(1L, payload.get("fromAccountId").asLong());
+        assertEquals(2L, payload.get("toAccountId").asLong());
+        assertEquals(0, payload.get("amount").decimalValue().compareTo(new BigDecimal("100.00")));
+        assertEquals("COMPLETED", payload.get("status").asText());
+        assertEquals("TRANSFER_COMPLETED", payload.get("eventType").asText());
+
+        ArgumentCaptor<Object> eventCaptor = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        assertInstanceOf(TransferCompletedEvent.class, eventCaptor.getValue());
+        TransferCompletedEvent event = (TransferCompletedEvent) eventCaptor.getValue();
+        assertNull(event.getEventId());
+        assertEquals(100L, event.getTransactionId());
+        assertEquals(1L, event.getFromAccountId());
+        assertEquals(2L, event.getToAccountId());
+        assertEquals(new BigDecimal("100.00"), event.getAmount());
+        assertEquals("COMPLETED", event.getStatus());
+        assertEquals("TRANSFER_COMPLETED", event.getEventType());
+    }
+
+    @Test
+    void transfer_OutboxWriteFailure_PropagatesAndDoesNotPublishSpringEvent() {
+        // Given
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(accountMapper.selectById(2L)).thenReturn(targetAccount);
+        when(accountMapper.updateBalance(any(Long.class), any(BigDecimal.class))).thenReturn(1);
+        stubTransactionInsert(100L);
+        doThrow(new RuntimeException("outbox unavailable"))
+                .when(outboxEventMapper).insert(any(OutboxEvent.class));
+
+        // When & Then
+        assertThrows(RuntimeException.class, () -> accountService.transfer(transferRequest));
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
+    }
+
+    @Test
+    void transfer_ReverseIds_SuccessLocksLowerIdFirst() {
+        // Given
+        transferRequest.setFromAccountId(2L);
+        transferRequest.setToAccountId(1L);
+        when(accountMapper.selectById(2L)).thenReturn(targetAccount);
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(accountMapper.updateBalance(any(Long.class), any(BigDecimal.class))).thenReturn(1);
+        stubTransactionInsert(101L);
+
+        // When
+        TransactionResponse response = accountService.transfer(transferRequest);
+
+        // Then
+        assertNotNull(response);
+        assertEquals(2L, response.getFromAccountId());
+        assertEquals(1L, response.getToAccountId());
+
+        // Even for a 2 -> 1 transfer, the lower id=1 is credited before id=2 is debited.
+        InOrder inOrder = inOrder(accountMapper);
+        inOrder.verify(accountMapper).updateBalance(1L, new BigDecimal("100.00"));
+        inOrder.verify(accountMapper).updateBalance(2L, new BigDecimal("100.00").negate());
         verify(transactionMapper).insert(any(Transaction.class));
     }
 
@@ -159,8 +271,10 @@ class AccountServiceTest {
 
         // When & Then
         assertThrows(InsufficientBalanceException.class, () -> accountService.transfer(transferRequest));
-        // Transaction record must NOT be written when the transfer fails.
+        // Transaction record and notification event must NOT be written when the transfer fails.
         verify(transactionMapper, never()).insert(any(Transaction.class));
+        verify(outboxEventMapper, never()).insert(any(OutboxEvent.class));
+        verify(eventPublisher, never()).publishEvent(any(Object.class));
     }
 
     @Test
@@ -185,6 +299,73 @@ class AccountServiceTest {
     }
 
     @Test
+    void getTransactions_ReturnsPageWithNextCursorWhenMoreRowsExist() {
+        // Given
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(transactionMapper.selectList(org.mockito.ArgumentMatchers.<Wrapper<Transaction>>any())).thenReturn(List.of(
+                transaction(30L), transaction(20L), transaction(10L)));
+
+        // When
+        CursorPageResponse<TransactionResponse> page = accountService.getTransactions(1L, null, 2);
+
+        // Then
+        assertTrue(page.isHasMore());
+        assertEquals(2, page.getItems().size());
+        assertEquals(20L, page.getNextCursor());
+        assertEquals(30L, page.getItems().get(0).getId());
+        assertEquals(20L, page.getItems().get(1).getId());
+        verify(firstPageCache).get(1L, 2);
+        verify(firstPageCache).put(eq(1L), eq(2), same(page));
+    }
+
+    @Test
+    void getTransactions_FirstPageCacheHit_SkipsDbQueryAndReturnsCachedPage() {
+        // Given
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        CursorPageResponse<TransactionResponse> cachedPage = new CursorPageResponse<>(
+                List.of(new TransactionResponse(30L, 1L, 2L, new BigDecimal("10.00"), "COMPLETED", null)),
+                null,
+                false);
+        when(firstPageCache.get(1L, 2)).thenReturn(cachedPage);
+
+        // When
+        CursorPageResponse<TransactionResponse> page = accountService.getTransactions(1L, null, 2);
+
+        // Then
+        assertSame(cachedPage, page);
+        verify(transactionMapper, never()).selectList(org.mockito.ArgumentMatchers.<Wrapper<Transaction>>any());
+        verify(firstPageCache, never()).put(any(Long.class), anyInt(), any());
+    }
+
+    @Test
+    void getTransactions_ReturnsLastPageWithoutNextCursor() {
+        // Given
+        when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
+        when(transactionMapper.selectList(org.mockito.ArgumentMatchers.<Wrapper<Transaction>>any())).thenReturn(List.of(
+                transaction(20L), transaction(10L)));
+
+        // When
+        CursorPageResponse<TransactionResponse> page = accountService.getTransactions(1L, 30L, 2);
+
+        // Then
+        assertFalse(page.isHasMore());
+        assertEquals(2, page.getItems().size());
+        assertNull(page.getNextCursor());
+        verify(firstPageCache, never()).get(any(Long.class), anyInt());
+        verify(firstPageCache, never()).put(any(Long.class), anyInt(), any());
+    }
+
+    @Test
+    void getTransactions_AccountNotFound_ThrowsException() {
+        // Given
+        when(accountMapper.selectById(999L)).thenReturn(null);
+
+        // When & Then
+        assertThrows(ResourceNotFoundException.class, () -> accountService.getTransactions(999L, null, 20));
+        verify(transactionMapper, never()).selectList(org.mockito.ArgumentMatchers.<Wrapper<Transaction>>any());
+    }
+
+    @Test
     void getAccountByUserId_Success() {
         // Given
         when(accountMapper.selectOne(any(Wrapper.class))).thenReturn(sourceAccount);
@@ -204,5 +385,23 @@ class AccountServiceTest {
 
         // When & Then
         assertThrows(ResourceNotFoundException.class, () -> accountService.getAccountByUserId(999L));
+    }
+
+    private void stubTransactionInsert(Long transactionId) {
+        when(transactionMapper.insert(any(Transaction.class))).thenAnswer(invocation -> {
+            Transaction transaction = invocation.getArgument(0);
+            transaction.setId(transactionId);
+            return 1;
+        });
+    }
+
+    private Transaction transaction(Long id) {
+        Transaction transaction = new Transaction();
+        transaction.setId(id);
+        transaction.setFromAccountId(1L);
+        transaction.setToAccountId(2L);
+        transaction.setAmount(new BigDecimal("10.00"));
+        transaction.setStatus(Transaction.Status.COMPLETED.name());
+        return transaction;
     }
 }

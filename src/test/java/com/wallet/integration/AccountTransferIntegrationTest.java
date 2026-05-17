@@ -1,6 +1,8 @@
 package com.wallet.integration;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wallet.dto.TransactionResponse;
 import com.wallet.dto.TransferRequest;
 import com.wallet.exception.InsufficientBalanceException;
@@ -25,8 +27,11 @@ class AccountTransferIntegrationTest extends AbstractWalletIntegrationTest {
     @Autowired
     private AccountService accountService;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @Test
-    void transferSuccessPersistsBalancesAndTransactionRecord() {
+    void transferSuccessPersistsBalancesAndTransactionRecord() throws Exception {
         Wallet source = createWallet("alice", "1000.00");
         Wallet target = createWallet("bob", "500.00");
 
@@ -46,6 +51,20 @@ class AccountTransferIntegrationTest extends AbstractWalletIntegrationTest {
         assertThat(transaction.getToAccountId()).isEqualTo(target.account().getId());
         assertThat(transaction.getAmount()).isEqualByComparingTo("100.00");
         assertThat(transaction.getStatus()).isEqualTo(Transaction.Status.COMPLETED.name());
+
+        String payload = jdbcTemplate.queryForObject(
+                "SELECT payload FROM outbox_event WHERE aggregate_id = ? AND event_type = ?",
+                String.class,
+                String.valueOf(response.getId()),
+                "TRANSFER_COMPLETED");
+        JsonNode event = objectMapper.readTree(payload);
+        assertThat(event.get("eventId").asText()).isNotBlank();
+        assertThat(event.get("transactionId").asLong()).isEqualTo(response.getId());
+        assertThat(event.get("fromAccountId").asLong()).isEqualTo(source.account().getId());
+        assertThat(event.get("toAccountId").asLong()).isEqualTo(target.account().getId());
+        assertThat(event.get("amount").decimalValue()).isEqualByComparingTo("100.00");
+        assertThat(event.get("status").asText()).isEqualTo(Transaction.Status.COMPLETED.name());
+        assertThat(event.get("eventType").asText()).isEqualTo("TRANSFER_COMPLETED");
     }
 
     @Test
@@ -65,6 +84,7 @@ class AccountTransferIntegrationTest extends AbstractWalletIntegrationTest {
         assertThat(reloadedSource.getBalance()).isEqualByComparingTo("50.00");
         assertThat(reloadedTarget.getBalance()).isEqualByComparingTo("100.00");
         assertThat(transactionMapper.selectCount(new LambdaQueryWrapper<Transaction>())).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM outbox_event", Long.class)).isZero();
     }
 
     private TransferRequest transferRequest(Long fromAccountId, Long toAccountId, String amount) {
