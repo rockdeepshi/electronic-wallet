@@ -1,26 +1,29 @@
 # =============================================================
 # Multi-stage build for electronic-wallet Spring Boot service.
 #
-# Stage 1 (builder): use a JDK image with Maven to compile and
+# Stage 1 (builder): use a multi-arch Maven + JDK image to compile and
 #   package the fat jar. Dependencies are downloaded in a separate
 #   layer (BEFORE copying src/) so iterative code changes don't
 #   re-download the Maven repo on every build.
 #
-# Stage 2 (runtime): minimal JRE image, no build tools, smaller
-#   attack surface and image size.
+# Stage 2 (runtime): use a multi-arch JRE image, no build tools, smaller
+#   attack surface than a full JDK image.
 # =============================================================
 
 # ---------- Stage 1: build ----------
-FROM eclipse-temurin:17-jdk-alpine AS builder
+# Avoid alpine here: eclipse-temurin alpine tags do not provide all platforms
+# such as linux/arm64 on Apple Silicon.
+FROM maven:3.9.9-eclipse-temurin-17 AS builder
 
 WORKDIR /app
-
-# Maven is needed only at build time
-RUN apk add --no-cache maven
 
 # Cache dependencies layer: only re-runs when pom.xml changes
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
+
+# Download OpenTelemetry Java agent for runtime auto-instrumentation
+RUN mvn -B -q dependency:get -Dartifact=io.opentelemetry.javaagent:opentelemetry-javaagent:2.10.0 \
+ && cp /root/.m2/repository/io/opentelemetry/javaagent/opentelemetry-javaagent/2.10.0/opentelemetry-javaagent-2.10.0.jar /app/opentelemetry-javaagent.jar
 
 # Now copy source and build
 COPY src ./src
@@ -28,24 +31,29 @@ RUN mvn -B -q clean package -DskipTests \
  && cp target/*.jar /app/app.jar
 
 # ---------- Stage 2: runtime ----------
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jre-jammy
 
 WORKDIR /app
 
 # wget is used by docker-compose healthcheck against /actuator/health.
-# Alpine's busybox wget is enough; install only if missing.
-RUN apk add --no-cache wget
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends wget \
+ && rm -rf /var/lib/apt/lists/*
 
 # Run as non-root user for defense-in-depth
-RUN addgroup -S app && adduser -S -G app app
+RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 USER app
 
 COPY --from=builder /app/app.jar app.jar
+COPY --from=builder /app/opentelemetry-javaagent.jar opentelemetry-javaagent.jar
 
 EXPOSE 8080
 
 # Container-friendly JVM flags: respect cgroup limits, exit on OOM.
+# OpenTelemetry Java Agent auto-instruments Spring MVC, JDBC/MySQL, Lettuce Redis,
+# Kafka clients, Logback MDC, and other supported libraries.
 ENTRYPOINT ["java", \
+            "-javaagent:/app/opentelemetry-javaagent.jar", \
             "-XX:+ExitOnOutOfMemoryError", \
             "-XX:MaxRAMPercentage=75.0", \
             "-Djava.security.egd=file:/dev/./urandom", \

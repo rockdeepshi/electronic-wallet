@@ -1,0 +1,37 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Spring Boot application metrics via Actuator / Prometheus endpoint
+  - job_name: 'wallet-app'
+    metrics_path: '/actuator/prometheus'
+    scrape_interval: 10s
+    static_configs:
+      - targets: ['app:8080']
+        labels:
+          application: 'electronic-wallet'
+          environment: '${DEPLOYMENT_ENV:-local}'
+
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # MySQL exporter
+  - job_name: 'mysql'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['mysqld-exporter:9104']
+
+  # Redis exporter
+  - job_name: 'redis'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['redis-exporter:9121']
+
+  # Kafka exporter
+  - job_name: 'kafka'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['kafka-exporter:9308']

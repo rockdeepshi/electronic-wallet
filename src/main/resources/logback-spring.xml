@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <!-- Read spring.application.name for use in log output -->
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue="electronic-wallet"/>
+
+    <!-- Console appender: JSON format for production / Loki consumption -->
+    <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <!-- Include MDC fields (traceId, spanId) in JSON output -->
+            <includeMdc>true</includeMdc>
+            <customFields>{"service.name":"${APP_NAME}"}</customFields>
+            <fieldNames>
+                <timestamp>timestamp</timestamp>
+                <version>[ignore]</version>
+                <levelValue>[ignore]</levelValue>
+            </fieldNames>
+        </encoder>
+    </appender>
+
+    <!-- Console appender: human-readable for local development -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} [traceId=%X{traceId:-},spanId=%X{spanId:-}] - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <!-- Production / staging: use JSON format -->
+    <springProfile name="prod,staging">
+        <root level="INFO">
+            <appender-ref ref="JSON_CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <!-- Local development: use human-readable format -->
+    <springProfile name="local,default">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <!-- Application packages -->
+    <logger name="com.wallet" level="${LOG_LEVEL_APP:-INFO}"/>
+    <logger name="org.springframework.security" level="${LOG_LEVEL_SECURITY:-INFO}"/>
+
+</configuration>

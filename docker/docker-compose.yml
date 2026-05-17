@@ -18,11 +18,19 @@
 services:
   # ----------------------------------------------------------
   # MySQL 8.0：作为应用唯一的持久化存储
+  # binlog 配置支持 Debezium CDC
   # ----------------------------------------------------------
   mysql:
     image: mysql:8.0
     container_name: wallet-mysql
     restart: unless-stopped
+    command: >
+      --server-id=1
+      --log-bin=mysql-bin
+      --binlog-format=ROW
+      --binlog-row-image=FULL
+      --gtid-mode=ON
+      --enforce-gtid-consistency=ON
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env}
       MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE must be set in .env}
@@ -44,6 +52,330 @@ services:
       - wallet-net
 
   # ----------------------------------------------------------
+  # Redis 7：缓存交易流水首页
+  # ----------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: wallet-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        if [ -n "$${REDIS_PASSWORD}" ]; then
+          redis-server --requirepass "$${REDIS_PASSWORD}" --maxmemory 256mb --maxmemory-policy allkeys-lru
+        else
+          redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+        fi
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$${REDIS_PASSWORD}\" ]; then redis-cli -a \"$${REDIS_PASSWORD}\" ping; else redis-cli ping; fi"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # ZooKeeper：Kafka 依赖
+  # ----------------------------------------------------------
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: wallet-zookeeper
+    restart: unless-stopped
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_logs:/var/lib/zookeeper/log
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Kafka：消息队列
+  # ----------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: wallet-kafka
+    restart: unless-stopped
+    depends_on:
+      - zookeeper
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Kafka topic 初始化：关闭自动建 topic 后，显式创建 CDC 相关 topic
+  # ----------------------------------------------------------
+  kafka-init:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: wallet-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists \
+          --topic wallet.outbox.transfer --partitions 3 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists \
+          --topic schema-changes.wallet --partitions 1 --replication-factor 1
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Debezium MySQL 账号初始化：授予 binlog CDC 必需权限
+  # ----------------------------------------------------------
+  mysql-debezium-user-init:
+    image: mysql:8.0
+    container_name: wallet-mysql-debezium-user-init
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set in .env}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER must be set in .env}
+      DEBEZIUM_USER: ${DEBEZIUM_USER:-debezium}
+      DEBEZIUM_PASSWORD: ${DEBEZIUM_PASSWORD:-dbz_pass}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mysql -hmysql -uroot -p"$${MYSQL_ROOT_PASSWORD}" <<EOSQL
+        CREATE USER IF NOT EXISTS '$${DEBEZIUM_USER}'@'%' IDENTIFIED BY '$${DEBEZIUM_PASSWORD}';
+        GRANT SELECT, RELOAD, SHOW DATABASES, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '$${DEBEZIUM_USER}'@'%';
+        GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO '$${MYSQL_USER}'@'%';
+        FLUSH PRIVILEGES;
+        EOSQL
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Debezium Connect：MySQL binlog CDC → Kafka
+  # ----------------------------------------------------------
+  debezium:
+    image: debezium/connect:2.6
+    container_name: wallet-debezium
+    restart: unless-stopped
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mysql-debezium-user-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${DEBEZIUM_PORT:-8083}:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: debezium-wallet
+      CONFIG_STORAGE_TOPIC: debezium-connect-configs
+      OFFSET_STORAGE_TOPIC: debezium-connect-offsets
+      STATUS_STORAGE_TOPIC: debezium-connect-status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Debezium connector 自动注册：启动后立即监听 outbox_event 并投递 Kafka
+  # ----------------------------------------------------------
+  debezium-connector-init:
+    image: curlimages/curl:8.10.1
+    container_name: wallet-debezium-connector-init
+    depends_on:
+      debezium:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    environment:
+      CONNECT_URL: http://debezium:8083
+      DEBEZIUM_CONNECTOR_NAME: wallet.outbox.transfer
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE must be set in .env}
+      DEBEZIUM_USER: ${DEBEZIUM_USER:-debezium}
+      DEBEZIUM_PASSWORD: ${DEBEZIUM_PASSWORD:-dbz_pass}
+      OUTBOX_TOPIC: wallet.outbox.transfer
+    volumes:
+      - ./debezium/register-outbox-connector.sh:/register-outbox-connector.sh:ro
+    command: ["sh", "/register-outbox-connector.sh"]
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Prometheus：指标采集
+  # ----------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: wallet-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-remote-write-receiver
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Grafana：可视化 Dashboard
+  # ----------------------------------------------------------
+  grafana:
+    image: grafana/grafana:latest
+    container_name: wallet-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+    ports:
+      - "${GF_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GF_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Loki：日志聚合
+  # ----------------------------------------------------------
+  loki:
+    image: grafana/loki:latest
+    container_name: wallet-loki
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Tempo：分布式链路追踪
+  # ----------------------------------------------------------
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: wallet-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/config.yml"]
+    ports:
+      - "127.0.0.1:${TEMPO_PORT:-3200}:3200"   # Tempo HTTP API
+      - "4317:4317"   # OTLP gRPC (Alloy → Tempo)
+      - "4318:4318"   # OTLP HTTP
+    volumes:
+      - ./tempo/tempo-config.yml:/etc/tempo/config.yml:ro
+      - tempo_data:/var/tempo
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Grafana Alloy：统一采集入口（logs/metrics/traces）
+  # ----------------------------------------------------------
+  alloy:
+    image: grafana/alloy:latest
+    container_name: wallet-alloy
+    restart: unless-stopped
+    depends_on:
+      - loki
+      - prometheus
+      - tempo
+    volumes:
+      - ./alloy/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # MySQL Exporter：MySQL 指标采集
+  # ----------------------------------------------------------
+  mysqld-exporter:
+    image: prom/mysqld-exporter:v0.14.0
+    container_name: wallet-mysqld-exporter
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_NAME: "${MYSQL_USER}:${MYSQL_PASSWORD}@(mysql:3306)/"
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Redis Exporter：Redis 指标采集
+  # ----------------------------------------------------------
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: wallet-redis-exporter
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
+  # Kafka Exporter：Kafka 指标采集
+  # ----------------------------------------------------------
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:latest
+    container_name: wallet-kafka-exporter
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - --kafka.server=kafka:29092
+    networks:
+      - wallet-net
+
+  # ----------------------------------------------------------
   # Spring Boot 应用：构建上下文是项目根目录，复用根 Dockerfile
   # ----------------------------------------------------------
   app:
@@ -57,6 +389,10 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
       # 容器内通过 service 名访问 mysql，而不是 localhost
@@ -70,6 +406,27 @@ services:
       SERVER_PORT: 8080
       LOG_LEVEL_APP: ${LOG_LEVEL_APP:-INFO}
       LOG_LEVEL_SECURITY: ${LOG_LEVEL_SECURITY:-INFO}
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      # Kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Tracing / OTLP (OpenTelemetry Java Agent)
+      OTEL_SERVICE_NAME: electronic-wallet
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      OTEL_PROPAGATORS: tracecontext,baggage
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${SERVICE_VERSION:-1.0.0},deployment.environment=${DEPLOYMENT_ENV:-local}
+      OTEL_TRACES_SAMPLER: parentbased_traceidratio
+      OTEL_TRACES_SAMPLER_ARG: ${TRACING_SAMPLING_PROBABILITY:-1.0}
+      OTEL_INSTRUMENTATION_LOGBACK_MDC_ENABLED: "true"
+      OTEL_INSTRUMENTATION_LOGBACK_MDC_ADD_BAGGAGE: "true"
+      SERVICE_VERSION: ${SERVICE_VERSION:-1.0.0}
+      DEPLOYMENT_ENV: ${DEPLOYMENT_ENV:-local}
     ports:
       - "${SERVER_PORT:-8080}:8080"
     healthcheck:
@@ -88,3 +445,11 @@ networks:
 
 volumes:
   mysql_data:
+  redis_data:
+  zookeeper_data:
+  zookeeper_logs:
+  kafka_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  tempo_data:

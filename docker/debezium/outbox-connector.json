@@ -1,0 +1,32 @@
+{
+  "name": "wallet.outbox.transfer",
+  "config": {
+    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
+    "database.hostname": "mysql",
+    "database.port": "3306",
+    "database.user": "debezium",
+    "database.password": "dbz_pass",
+    "database.server.id": "5400",
+    "topic.prefix": "wallet_server",
+    "database.include.list": "wallet_db",
+    "table.include.list": "wallet_db.outbox_event",
+    "schema.history.internal.kafka.bootstrap.servers": "kafka:29092",
+    "schema.history.internal.kafka.topic": "schema-changes.wallet",
+    "schema.history.internal.store.only.captured.tables.ddl": "true",
+    "snapshot.mode": "schema_only",
+    "include.schema.changes": "false",
+    "tombstones.on.delete": "false",
+    "transforms": "outbox",
+    "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+    "transforms.outbox.route.topic.replacement": "wallet.outbox.transfer",
+    "transforms.outbox.table.fields.additional.placement": "event_type:header:eventType",
+    "transforms.outbox.table.field.event.id": "event_id",
+    "transforms.outbox.table.field.event.key": "event_id",
+    "transforms.outbox.table.field.event.payload": "payload",
+    "transforms.outbox.table.field.event.type": "event_type",
+    "transforms.outbox.route.by.field": "aggregate_type",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "database.connectionTimeZone": "UTC"
+  }
+}
