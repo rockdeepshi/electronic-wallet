@@ -1,13 +1,28 @@
 // Shared helpers for all k6 perf scripts.
 //
-// Set BASE_URL via environment variable; defaults to localhost.
-//   k6 run -e BASE_URL=http://localhost:8080 perf/02-load.js
-//
-// Test users are read from env vars or fall back to seeded defaults.
-// Make sure the corresponding users exist in the DB before running.
+// Prepare users, balances, and account ids before running k6:
+//   bash scripts/seed-perf-data.sh
+//   set -a && source target/perf.env && set +a
+//   k6 run perf/02-load.js
 
 import http from 'k6/http';
 import { check, fail } from 'k6';
+
+function requiredEnv(name) {
+    const value = __ENV[name];
+    if (!value) {
+        throw new Error(`${name} is required. Run: bash scripts/seed-perf-data.sh && source target/perf.env`);
+    }
+    return value;
+}
+
+function requiredIntEnv(name) {
+    const value = parseInt(requiredEnv(name), 10);
+    if (Number.isNaN(value)) {
+        throw new Error(`${name} must be an integer`);
+    }
+    return value;
+}
 
 export const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
@@ -21,19 +36,10 @@ export const TEST_USER_B = {
     password: __ENV.PERF_PASS_B || 'PerfTest@1234',
 };
 
-const JSON_HEADERS = { 'Content-Type': 'application/json' };
+export const FROM_ACCOUNT_ID = requiredIntEnv('PERF_FROM_ACCOUNT_ID');
+export const TO_ACCOUNT_ID = requiredIntEnv('PERF_TO_ACCOUNT_ID');
 
-/**
- * Register a user (idempotent: ignore 409/400 conflicts on re-runs).
- */
-export function register(user) {
-    const res = http.post(`${BASE_URL}/api/auth/register`, JSON.stringify(user), {
-        headers: JSON_HEADERS,
-        tags: { name: 'register' },
-    });
-    // Existing users may return 4xx — that's fine for setup.
-    return res;
-}
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 /**
  * Login and return JWT token. Aborts the test if login fails.
@@ -58,21 +64,12 @@ export function authHeaders(token) {
 }
 
 /**
- * Standard setup hook: ensure both perf users exist & log them in.
+ * Standard setup hook: perf data must already be seeded; k6 only logs in.
  * Returns { tokenA, tokenB } for use in default function.
  */
 export function setupAuth() {
-    register(TEST_USER_A);
-    register(TEST_USER_B);
     return {
         tokenA: login(TEST_USER_A),
         tokenB: login(TEST_USER_B),
     };
 }
-
-/**
- * Account ID lookup is not exposed by the API — transfers use the caller's own
- * account on the from-side. The to-side account ID must be known up front.
- * Override via env var if your seed data differs.
- */
-export const TO_ACCOUNT_ID = parseInt(__ENV.PERF_TO_ACCOUNT_ID || '2', 10);

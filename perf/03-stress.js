@@ -11,12 +11,14 @@
 //   - HTTP 503 / 504 / connection refused
 //
 // Run:
-//   k6 run -e BASE_URL=http://localhost:8080 perf/03-stress.js
+//   bash scripts/seed-perf-data.sh
+//   set -a && source target/perf.env && set +a
+//   k6 run perf/03-stress.js
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Trend, Rate } from 'k6/metrics';
-import { BASE_URL, setupAuth, authHeaders, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
 
 const transferLatency = new Trend('transfer_latency', true);
 const transferErrors = new Rate('transfer_errors');
@@ -57,6 +59,7 @@ export default function (data) {
 
     if (Math.random() < 0.2) {
         const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({
+            fromAccountId: FROM_ACCOUNT_ID,
             toAccountId: TO_ACCOUNT_ID,
             amount: '0.01',
         }), { headers, tags: { name: 'transfer' } });

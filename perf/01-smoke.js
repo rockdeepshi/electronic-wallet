@@ -5,11 +5,13 @@
 // running any heavier scenario.
 //
 // Run:
-//   k6 run -e BASE_URL=http://localhost:8080 perf/01-smoke.js
+//   bash scripts/seed-perf-data.sh
+//   set -a && source target/perf.env && set +a
+//   k6 run perf/01-smoke.js
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { BASE_URL, setupAuth, authHeaders, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
 
 export const options = {
     vus: 1,
@@ -34,6 +36,7 @@ export default function (data) {
     check(balance, { 'balance 200': (r) => r.status === 200 });
 
     const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({
+        fromAccountId: FROM_ACCOUNT_ID,
         toAccountId: TO_ACCOUNT_ID,
         amount: '1.00',
     }), { headers, tags: { name: 'transfer' } });

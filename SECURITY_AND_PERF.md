@@ -131,10 +131,14 @@ See [`perf/README.md`](./perf/README.md) for the full guide.
 
 ```bash
 brew install k6
-mvn spring-boot:run    # in another terminal
+docker-compose -f docker/docker-compose.yml --env-file .env up -d --build
+
+# Prepare deterministic perf users, balances, and account ids
+bash scripts/seed-perf-data.sh
+set -a && source target/perf.env && set +a
 
 # Always start with the smoke test
-k6 run -e BASE_URL=http://localhost:8080 perf/01-smoke.js
+k6 run perf/01-smoke.js
 
 # Then the real scenarios
 k6 run perf/02-load.js     # 50 VUs × 5 min — SLO baseline

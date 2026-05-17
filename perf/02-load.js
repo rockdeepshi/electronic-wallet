@@ -4,7 +4,9 @@
 // error rate) at expected production load. Use this to set SLO baselines.
 //
 // Run:
-//   k6 run -e BASE_URL=http://localhost:8080 perf/02-load.js
+//   bash scripts/seed-perf-data.sh
+//   set -a && source target/perf.env && set +a
+//   k6 run perf/02-load.js
 //
 // Tip: open Grafana on Prometheus scraping /actuator/prometheus simultaneously
 // to correlate JVM/GC/DB-pool metrics with k6's client-side numbers.
@@ -12,7 +14,7 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Trend, Rate } from 'k6/metrics';
-import { BASE_URL, setupAuth, authHeaders, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
 
 const transferLatency = new Trend('transfer_latency', true);
 const transferErrors = new Rate('transfer_errors');
@@ -52,6 +54,7 @@ export default function (data) {
 
     if (Math.random() < 0.2) {
         const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({
+            fromAccountId: FROM_ACCOUNT_ID,
             toAccountId: TO_ACCOUNT_ID,
             amount: '1.00',
         }), { headers, tags: { name: 'transfer' } });

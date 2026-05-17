@@ -18,20 +18,32 @@ brew install k6
 ```
 
 Make sure the backend is running and reachable at `BASE_URL`:
+
 ```bash
-mvn spring-boot:run
+cd ..
+docker-compose -f docker/docker-compose.yml --env-file .env up -d --build
 ```
 
-Two test users must exist (the scripts attempt to register them on `setup`,
-which is idempotent — existing-user errors are tolerated):
+Before running k6, seed dedicated perf users, accounts, balances, and account IDs:
 
-| Username     | Password         | Used as          |
-|--------------|------------------|------------------|
-| `perfuser_a` | `PerfTest@1234`  | sender (logged-in)|
-| `perfuser_b` | `PerfTest@1234`  | recipient        |
+```bash
+bash scripts/seed-perf-data.sh
+set -a && source target/perf.env && set +a
+```
 
-Override via env vars: `PERF_USER_A`, `PERF_PASS_A`, `PERF_USER_B`, `PERF_PASS_B`.
-The recipient account ID defaults to `2`; override with `PERF_TO_ACCOUNT_ID`.
+The seed script is idempotent. It registers users through the app API, then uses
+the local MySQL container to set deterministic account balances and write k6
+environment variables to `target/perf.env`.
+
+| Username     | Password         | Used as         |
+|--------------|------------------|-----------------|
+| `perfuser_a` | `PerfTest@1234`  | sender (funded) |
+| `perfuser_b` | `PerfTest@1234`  | recipient       |
+
+Override via env vars before seeding: `PERF_USER_A`, `PERF_PASS_A`,
+`PERF_USER_B`, `PERF_PASS_B`, `PERF_INITIAL_BALANCE`. The generated
+`target/perf.env` provides `BASE_URL`, `PERF_FROM_ACCOUNT_ID`, and
+`PERF_TO_ACCOUNT_ID` for k6.
 
 ## Scripts
 
@@ -45,21 +57,28 @@ The recipient account ID defaults to `2`; override with `PERF_TO_ACCOUNT_ID`.
 ## Running
 
 ```bash
+# Seed first — ALWAYS
+bash scripts/seed-perf-data.sh
+set -a && source target/perf.env && set +a
+
 # Smoke first — ALWAYS
-k6 run -e BASE_URL=http://localhost:8080 perf/01-smoke.js
+k6 run perf/01-smoke.js
 
 # Then the actual scenarios
-k6 run -e BASE_URL=http://localhost:8080 perf/02-load.js
-k6 run -e BASE_URL=http://localhost:8080 perf/03-stress.js
-k6 run -e BASE_URL=http://localhost:8080 perf/04-spike.js
+k6 run perf/02-load.js
+k6 run perf/03-stress.js
+k6 run perf/04-spike.js
 ```
 
 ### Save results
+
 ```bash
-k6 run --out json=perf-results.json perf/02-load.js
+k6 run --summary-export target/k6-summary.json perf/02-load.js
+k6 run --out json=target/k6-results.json perf/02-load.js
 ```
 
 ### Stream to Grafana / InfluxDB
+
 ```bash
 k6 run --out influxdb=http://localhost:8086/k6 perf/02-load.js
 ```
@@ -96,7 +115,10 @@ stress/spike weekly (or on demand). Example GitHub Action snippet:
 
 ```yaml
 - uses: grafana/setup-k6-action@v1
-- run: k6 run --quiet perf/01-smoke.js
+- run: bash scripts/seed-perf-data.sh
   env:
     BASE_URL: http://staging.internal:8080
+- run: |
+    set -a && source target/perf.env && set +a
+    k6 run --quiet perf/01-smoke.js
 ```
