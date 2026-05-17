@@ -51,9 +51,11 @@ docker-compose -f docker/docker-compose.yml --env-file .env up -d --build
 
 1. 构建 wallet-app 镜像（多阶段：JDK 17 编译 → JRE 17 运行，非 root 用户）
 2. 启动 MySQL 8.0，初始化 `${MYSQL_DATABASE}`、业务账号、数据卷
-3. 等 MySQL **healthcheck 通过**后才启动 app（解决之前 app 比 db 早起就崩的问题）
-4. 应用启动时由 Flyway 执行 `db/migration` 下的版本化迁移
-5. app 在 `http://localhost:8080` 暴露，并自带 `/actuator/health` 健康检查
+3. 启动 Kafka / Redis / Debezium Connect / observability 组件
+4. 自动创建 CDC 所需 Kafka topic，并创建 Debezium MySQL 复制账号
+5. 启动 app，应用启动时由 Flyway 执行 `db/migration` 下的版本化迁移，创建 `outbox_event` 等表
+6. app 健康后自动向 Debezium Connect 注册 `wallet.outbox.transfer` connector，开始监听 `outbox_event` binlog 并投递 Kafka
+7. app 在 `http://localhost:8080` 暴露，并自带 `/actuator/health` 健康检查
 
 ```bash
 # 查看应用日志
@@ -193,15 +195,34 @@ open target/pit-reports/index.html
 | 层级 | 工具 | 是否需要 Docker | 用途 |
 |---|---|---|---|
 | 单元测试 | JUnit5 + Mockito | ❌ | 业务分支/边界条件，秒级反馈 |
-| 集成测试 | **Testcontainers**（真 MySQL 8.0） | ✅ | Flyway / 事务 / 并发转账 / 安全链路 / SQL 分页 |
-| E2E 测试 | SpringBootTest RANDOM_PORT + TestRestTemplate + Testcontainers | ✅ | 从真实 HTTP 入口验证注册、登录、转账、余额、流水用户旅程 |
+| 集成测试 | **Testcontainers**（真 MySQL 8.0 / Redis）+ Embedded Kafka | ✅ | Flyway / 事务 / 并发转账 / 安全链路 / SQL 分页 / Redis 缓存 / Kafka 消费者 |
+| E2E 测试 | SpringBootTest RANDOM_PORT + TestRestTemplate + Testcontainers | ✅ | 从真实 HTTP 入口验证注册、登录、转账、余额、流水、outbox 落库 |
+| CDC 冒烟 | Docker Compose + Debezium + Kafka | ✅（compose 起全套） | 验证 `outbox_event` 经 Debezium CDC 投递到 Kafka topic |
 | 性能测试 | k6 | ✅（compose 起全套） | 接口压测，见 `perf/` |
+
+### 查看测试报告
+
+| 测试类型 | 执行命令 | 查看报告 |
+|---|---|---|
+| 单元测试 | `mvn test -Dtest='!com.wallet.integration.**,!com.wallet.e2e.**'` | 原始结果：`target/surefire-reports/`；HTML：`mvn surefire-report:report-only && open target/reports/surefire.html` |
+| 集成测试 | `mvn test -Dtest='com.wallet.integration.**'` | 同上，报告中会显示 `com.wallet.integration.*` 每个用例的通过/失败/跳过和耗时 |
+| E2E 测试 | `mvn test -Dtest='com.wallet.e2e.**'` | 同上，报告中会显示 `com.wallet.e2e.*` 每个 HTTP 流程用例结果 |
+| 覆盖率 | `mvn test jacoco:report` 或 `mvn verify` | `open target/site/jacoco/index.html` |
+| 变异测试 | `mvn org.pitest:pitest-maven:mutationCoverage` | `open target/pit-reports/index.html` |
+| CDC 冒烟 | `mvn verify -Pcdc-smoke -DskipTests -Djacoco.skip=true` | Maven 会启动 compose CDC 脚本；终端输出会显示插入的 `event_id` 是否到达 Kafka topic |
+| 性能测试 | `bash scripts/seed-perf-data.sh && set -a && source target/perf.env && set +a && k6 run perf/01-smoke.js` | 终端摘要；如需保存：`k6 run --summary-export target/k6-summary.json perf/01-smoke.js` |
+
+> `maven-surefire-plugin` 负责执行 JUnit 测试并生成 `target/surefire-reports/*.xml/*.txt`；`maven-surefire-report-plugin` 的 `report-only` 目标会把已有测试结果渲染成 `target/reports/surefire.html`。如果连续跑不同测试子集，报告通常反映最近一次测试输出，必要时先 `mvn clean`。
 
 ### 1. 单元测试
 
 ```bash
 # 排除集成测试和 E2E 测试包
 mvn test -Dtest='!com.wallet.integration.**,!com.wallet.e2e.**'
+
+# 生成并打开用例通过/失败 HTML 报告
+mvn surefire-report:report-only
+open target/reports/surefire.html
 ```
 
 ### 2. 集成测试（真 MySQL）
@@ -210,23 +231,54 @@ mvn test -Dtest='!com.wallet.integration.**,!com.wallet.e2e.**'
 # 需要本地 Docker 运行，会自动拉起 mysql:8.0.36 容器
 mvn test -Dtest='com.wallet.integration.**'
 
-# 跑端到端 HTTP 冒烟测试
-mvn test -Dtest='com.wallet.e2e.**'
-
-# 或一并跑覆盖率门禁（≥80% line / ≥70% branch 才通过）
-mvn verify
+# 生成并打开集成测试报告
+mvn surefire-report:report-only
+open target/reports/surefire.html
 ```
 
 > 写新集成测试时，优先继承 `AbstractWalletIntegrationTest` 获取清表和造数工具；如只需要容器基础设施，可继承 `AbstractMySqlIntegrationTest`。整个 JVM 共享一个 MySQL 容器（singleton 模式，CI 上明显加速）。
 
-### 3. 性能测试
+### 3. E2E 测试
+
+```bash
+# 跑端到端 HTTP 冒烟测试
+mvn test -Dtest='com.wallet.e2e.**'
+
+# 生成并打开 E2E 测试报告
+mvn surefire-report:report-only
+open target/reports/surefire.html
+```
+
+### 4. 覆盖率报告
+
+```bash
+# 生成 JaCoCo 覆盖率报告；mvn verify 也会生成并执行覆盖率门禁
+mvn test jacoco:report
+open target/site/jacoco/index.html
+```
+
+### 5. CDC 冒烟测试（Debezium → Kafka）
+
+```bash
+# 需要 .env 存在；Maven 会通过 cdc-smoke profile 启动 compose CDC 冒烟脚本，
+# 插入一条 outbox_event，然后从 wallet.outbox.transfer topic 验证 Debezium 是否已投递消息。
+mvn verify -Pcdc-smoke -DskipTests -Djacoco.skip=true
+```
+
+如需只调试脚本本身，也可以直接运行：`bash scripts/smoke-cdc-outbox.sh`。
+
+### 6. 性能测试
 
 ```bash
 # 起整套服务
-docker-compose -f docker/docker-compose.yml --env-file .env up -d
+docker-compose -f docker/docker-compose.yml --env-file .env up -d --build
 
-# 跑 k6
-k6 run perf/01-smoke.js
+# 准备幂等的压测用户、账户、余额，并写入 target/perf.env
+bash scripts/seed-perf-data.sh
+set -a && source target/perf.env && set +a
+
+# 跑 k6，并保存 JSON 摘要
+k6 run --summary-export target/k6-summary.json perf/01-smoke.js
 ```
 
 ## CI/CD
@@ -286,7 +338,7 @@ deploy                     # 可选：调用 DEPLOY_WEBHOOK_URL
 | 实践 | 本项目 | 备注 |
 |---|---|---|
 | 一键本地起整套（compose） | ✅ | `docker-compose up` |
-| Dockerfile 多阶段 + 非 root | ✅ | builder + jre-alpine + USER app |
+| Dockerfile 多阶段 + 非 root | ✅ | multi-arch Maven/JDK builder + Temurin JRE + USER app |
 | 集成测试用 Testcontainers | ✅ | `AbstractMySqlIntegrationTest` |
 | 镜像漏洞扫描（Trivy） | ✅ | `security-scan.yml` |
 | 秘钥扫描（Gitleaks/TruffleHog） | ✅ | 双工具互补 |
@@ -313,8 +365,7 @@ electronic-wallet/
 │   │   ├── service/         # Unit tests
 │   │   ├── controller/      # Controller tests
 │   │   ├── integration/     # Testcontainers integration tests
-│   │   ├── e2e/             # HTTP end-to-end smoke tests
-│   │   └── benchmark/       # JVM-level benchmarks
+│   │   └── e2e/             # HTTP end-to-end smoke tests
 │   └── resources/
 │       ├── application-test.yml          # H2 profile (legacy)
 │       ├── application-testcontainers.yml # Real MySQL profile
@@ -328,6 +379,7 @@ electronic-wallet/
 │   └── security-scan.yml     # 秘钥/SCA/SAST/容器扫描
 ├── checkstyle/
 ├── perf/                     # k6 性能测试脚本
+├── scripts/                  # 本地工具脚本，如压测数据 seed
 ├── .env.example              # 环境变量模板
 ├── pom.xml
 └── Dockerfile                # 多阶段构建，非 root
