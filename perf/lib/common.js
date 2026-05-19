@@ -24,6 +24,18 @@ function requiredIntEnv(name) {
     return value;
 }
 
+function optionalPositiveIntEnv(name, fallback) {
+    const raw = __ENV[name];
+    if (!raw) {
+        return fallback;
+    }
+    const value = parseInt(raw, 10);
+    if (Number.isNaN(value) || value < 1) {
+        throw new Error(`${name} must be a positive integer`);
+    }
+    return value;
+}
+
 export const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
 export const TEST_USER_A = {
@@ -38,6 +50,7 @@ export const TEST_USER_B = {
 
 export const FROM_ACCOUNT_ID = requiredIntEnv('PERF_FROM_ACCOUNT_ID');
 export const TO_ACCOUNT_ID = requiredIntEnv('PERF_TO_ACCOUNT_ID');
+export const TRANSACTION_PAGE_SIZE = optionalPositiveIntEnv('PERF_TX_PAGE_SIZE', 20);
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 

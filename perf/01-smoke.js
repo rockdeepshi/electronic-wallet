@@ -11,7 +11,7 @@
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID, TRANSACTION_PAGE_SIZE } from './lib/common.js';
 
 export const options = {
     vus: 1,
@@ -34,6 +34,12 @@ export default function (data) {
         tags: { name: 'balance' },
     });
     check(balance, { 'balance 200': (r) => r.status === 200 });
+
+    const transactions = http.get(`${BASE_URL}/api/account/transactions?size=${TRANSACTION_PAGE_SIZE}`, {
+        headers,
+        tags: { name: 'transactions' },
+    });
+    check(transactions, { 'transactions 200': (r) => r.status === 200 });
 
     const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({
         fromAccountId: FROM_ACCOUNT_ID,

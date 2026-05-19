@@ -18,10 +18,11 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Trend, Rate } from 'k6/metrics';
-import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID, TRANSACTION_PAGE_SIZE } from './lib/common.js';
 
 const transferLatency = new Trend('transfer_latency', true);
 const transferErrors = new Rate('transfer_errors');
+const transactionsLatency = new Trend('transactions_latency', true);
 
 export const options = {
     stages: [
@@ -42,6 +43,7 @@ export const options = {
         // to identify when, not to enforce SLOs at peak.
         'http_req_failed': ['rate<0.10'],         // alert if >10% errors at any point
         'http_req_duration': ['p(95)<3000'],      // p95 < 3s even under max stress
+        'transactions_latency': ['p(95)<1500'],
     },
 };
 
@@ -56,6 +58,12 @@ export default function (data) {
         headers, tags: { name: 'balance' },
     });
     check(balance, { 'balance 2xx': (r) => r.status >= 200 && r.status < 300 });
+
+    const transactions = http.get(`${BASE_URL}/api/account/transactions?size=${TRANSACTION_PAGE_SIZE}`, {
+        headers, tags: { name: 'transactions' },
+    });
+    transactionsLatency.add(transactions.timings.duration);
+    check(transactions, { 'transactions 2xx': (r) => r.status >= 200 && r.status < 300 });
 
     if (Math.random() < 0.2) {
         const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({

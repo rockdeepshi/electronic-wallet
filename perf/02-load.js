@@ -14,11 +14,12 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Trend, Rate } from 'k6/metrics';
-import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID, TRANSACTION_PAGE_SIZE } from './lib/common.js';
 
 const transferLatency = new Trend('transfer_latency', true);
 const transferErrors = new Rate('transfer_errors');
 const balanceLatency = new Trend('balance_latency', true);
+const transactionsLatency = new Trend('transactions_latency', true);
 
 export const options = {
     stages: [
@@ -32,6 +33,7 @@ export const options = {
         'http_req_duration':     ['p(95)<500', 'p(99)<1000'],
         'transfer_latency':      ['p(95)<800'],
         'balance_latency':       ['p(95)<200'],
+        'transactions_latency':  ['p(95)<300'],
         'transfer_errors':       ['rate<0.01'],
     },
 };
@@ -41,8 +43,8 @@ export function setup() {
 }
 
 export default function (data) {
-    // 80% reads (balance) / 20% writes (transfer) — typical wallet read-heavy mix.
-    // Adjust ratio if your traffic pattern differs.
+    // Read-heavy mix: balance + first-page transactions on every iteration,
+    // with occasional transfers to invalidate the Redis-backed transaction cache.
     const headers = authHeaders(data.tokenA);
 
     const balance = http.get(`${BASE_URL}/api/account/balance`, {
@@ -51,6 +53,16 @@ export default function (data) {
     });
     balanceLatency.add(balance.timings.duration);
     check(balance, { 'balance 200': (r) => r.status === 200 });
+
+    const transactions = http.get(`${BASE_URL}/api/account/transactions?size=${TRANSACTION_PAGE_SIZE}`, {
+        headers,
+        tags: { name: 'transactions' },
+    });
+    transactionsLatency.add(transactions.timings.duration);
+    check(transactions, {
+        'transactions 200':       (r) => r.status === 200,
+        'transactions < 300ms':   (r) => r.timings.duration < 300,
+    });
 
     if (Math.random() < 0.2) {
         const transfer = http.post(`${BASE_URL}/api/transfer`, JSON.stringify({

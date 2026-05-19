@@ -17,7 +17,7 @@
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
-import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID } from './lib/common.js';
+import { BASE_URL, setupAuth, authHeaders, FROM_ACCOUNT_ID, TO_ACCOUNT_ID, TRANSACTION_PAGE_SIZE } from './lib/common.js';
 
 export const options = {
     stages: [
@@ -49,6 +49,11 @@ export default function (data) {
         headers, tags: { name: 'balance' },
     });
     check(balance, { 'balance 2xx-or-graceful-5xx': (r) => r.status < 600 });
+
+    const transactions = http.get(`${BASE_URL}/api/account/transactions?size=${TRANSACTION_PAGE_SIZE}`, {
+        headers, tags: { name: 'transactions' },
+    });
+    check(transactions, { 'transactions 2xx-or-graceful-5xx': (r) => r.status < 600 });
 
     if (Math.random() < 0.1) {
         http.post(`${BASE_URL}/api/transfer`, JSON.stringify({

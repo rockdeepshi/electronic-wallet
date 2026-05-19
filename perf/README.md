@@ -41,8 +41,9 @@ environment variables to `target/perf.env`.
 | `perfuser_b` | `PerfTest@1234`  | recipient       |
 
 Override via env vars before seeding: `PERF_USER_A`, `PERF_PASS_A`,
-`PERF_USER_B`, `PERF_PASS_B`, `PERF_INITIAL_BALANCE`. The generated
-`target/perf.env` provides `BASE_URL`, `PERF_FROM_ACCOUNT_ID`, and
+`PERF_USER_B`, `PERF_PASS_B`, `PERF_INITIAL_BALANCE`. Set `PERF_TX_PAGE_SIZE`
+to tune the `/api/account/transactions?size=...` request size; it defaults to `20`.
+The generated `target/perf.env` provides `BASE_URL`, `PERF_FROM_ACCOUNT_ID`, and
 `PERF_TO_ACCOUNT_ID` for k6.
 
 ## Scripts
@@ -106,7 +107,9 @@ http://localhost:8080/actuator/prometheus
 ```
 
 A simple Grafana dashboard panel for `http.server.requests` + JVM memory +
-HikariCP pool will explain most "why is it slow?" mysteries.
+HikariCP pool will explain most "why is it slow?" mysteries. The k6 scenarios
+also call `/api/account/transactions` on every iteration so the Redis-backed
+transaction first-page cache is exercised under load.
 
 ## CI integration
 
