@@ -12,5 +12,6 @@ public class AuthResponse {
     private String token;
     private String type = "Bearer";
     private Long userId;
+    private String publicUserId;
     private String username;
 }

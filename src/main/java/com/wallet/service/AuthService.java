@@ -15,6 +15,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.UUID;
+
 /**
  * Service for user authentication operations.
  */
@@ -49,6 +51,7 @@ public class AuthService {
 
         // Create new user
         User user = new User();
+        user.setPublicUserId(generatePublicUserId());
         user.setUsername(request.getUsername());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         userMapper.insert(user);
@@ -63,7 +66,7 @@ public class AuthService {
         // Generate JWT token
         String token = jwtTokenProvider.generateToken(user.getId(), user.getUsername());
 
-        return new AuthResponse(token, "Bearer", user.getId(), user.getUsername());
+        return new AuthResponse(token, "Bearer", user.getId(), user.getPublicUserId(), user.getUsername());
     }
 
     public AuthResponse login(LoginRequest request) {
@@ -77,7 +80,7 @@ public class AuthService {
 
         String token = jwtTokenProvider.generateToken(user.getId(), user.getUsername());
 
-        return new AuthResponse(token, "Bearer", user.getId(), user.getUsername());
+        return new AuthResponse(token, "Bearer", user.getId(), user.getPublicUserId(), user.getUsername());
     }
 
     public User findByUsername(String username) {
@@ -88,5 +91,9 @@ public class AuthService {
 
     public User findById(Long id) {
         return userMapper.selectById(id);
+    }
+
+    private String generatePublicUserId() {
+        return "usr_" + UUID.randomUUID().toString().replace("-", "");
     }
 }

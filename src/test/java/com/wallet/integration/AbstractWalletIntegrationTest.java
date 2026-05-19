@@ -45,6 +45,7 @@ public abstract class AbstractWalletIntegrationTest extends AbstractMySqlIntegra
 
     protected Wallet createWallet(String username, String balance) {
         User user = new User();
+        user.setPublicUserId("usr_test_" + username);
         user.setUsername(username);
         user.setPassword(passwordEncoder.encode("password123"));
         userMapper.insert(user);

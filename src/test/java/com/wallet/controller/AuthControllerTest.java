@@ -47,7 +47,7 @@ class AuthControllerTest {
         request.setUsername("testuser");
         request.setPassword("password123");
 
-        AuthResponse response = new AuthResponse("jwt-token", "Bearer", 1L, "testuser");
+        AuthResponse response = new AuthResponse("jwt-token", "Bearer", 1L, "usr_testpublicid", "testuser");
         when(authService.register(any(RegisterRequest.class))).thenReturn(response);
 
         mockMvc.perform(post("/api/auth/register")
@@ -58,6 +58,7 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.token").value("jwt-token"))
                 .andExpect(jsonPath("$.type").value("Bearer"))
                 .andExpect(jsonPath("$.userId").value(1))
+                .andExpect(jsonPath("$.publicUserId").value("usr_testpublicid"))
                 .andExpect(jsonPath("$.username").value("testuser"))
                 // Sensitive fields must never leak into the response body.
                 .andExpect(jsonPath("$.password").doesNotExist())
@@ -104,7 +105,7 @@ class AuthControllerTest {
         request.setUsername("testuser");
         request.setPassword("password123");
 
-        AuthResponse response = new AuthResponse("jwt-token", "Bearer", 1L, "testuser");
+        AuthResponse response = new AuthResponse("jwt-token", "Bearer", 1L, "usr_testpublicid", "testuser");
         when(authService.login(any(LoginRequest.class))).thenReturn(response);
 
         mockMvc.perform(post("/api/auth/login")
@@ -113,6 +114,7 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").value("jwt-token"))
                 .andExpect(jsonPath("$.type").value("Bearer"))
+                .andExpect(jsonPath("$.publicUserId").value("usr_testpublicid"))
                 .andExpect(jsonPath("$.username").value("testuser"))
                 .andExpect(jsonPath("$.password").doesNotExist());
 

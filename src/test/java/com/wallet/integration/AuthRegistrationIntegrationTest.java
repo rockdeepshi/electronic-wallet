@@ -44,6 +44,8 @@ class AuthRegistrationIntegrationTest extends AbstractWalletIntegrationTest {
         assertThat(response.getToken()).isNotBlank();
         assertThat(response.getType()).isEqualTo("Bearer");
         assertThat(response.getUserId()).isEqualTo(user.getId());
+        assertThat(response.getPublicUserId()).isEqualTo(user.getPublicUserId());
+        assertThat(user.getPublicUserId()).startsWith("usr_");
         assertThat(response.getUsername()).isEqualTo("alice");
         assertThat(user.getPassword()).isNotEqualTo("password123");
         assertThat(encoder.matches("password123", user.getPassword())).isTrue();

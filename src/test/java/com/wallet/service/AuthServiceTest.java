@@ -62,6 +62,7 @@ class AuthServiceTest {
 
         testUser = new User();
         testUser.setId(1L);
+        testUser.setPublicUserId("usr_testpublicid");
         testUser.setUsername("testuser");
         testUser.setPassword("encodedPassword");
     }
@@ -87,12 +88,15 @@ class AuthServiceTest {
         assertEquals("test-token", response.getToken());
         assertEquals("Bearer", response.getType());
         assertEquals(1L, response.getUserId());
+        assertNotNull(response.getPublicUserId());
+        assertTrue(response.getPublicUserId().startsWith("usr_"));
         assertEquals("testuser", response.getUsername());
 
         ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
         verify(userMapper).insert(userCaptor.capture());
         assertEquals("testuser", userCaptor.getValue().getUsername());
         assertEquals("encodedPassword", userCaptor.getValue().getPassword());
+        assertEquals(response.getPublicUserId(), userCaptor.getValue().getPublicUserId());
 
         ArgumentCaptor<Account> accountCaptor = ArgumentCaptor.forClass(Account.class);
         verify(accountMapper).insert(accountCaptor.capture());
@@ -125,6 +129,7 @@ class AuthServiceTest {
         assertNotNull(response);
         assertEquals("test-token", response.getToken());
         assertEquals(1L, response.getUserId());
+        assertEquals("usr_testpublicid", response.getPublicUserId());
     }
 
     @Test
