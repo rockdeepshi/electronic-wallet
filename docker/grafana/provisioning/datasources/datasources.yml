@@ -39,5 +39,21 @@ datasources:
         hide: false
       serviceMap:
         datasourceUid: prometheus
+      tracesToMetrics:
+        datasourceUid: prometheus
+        tags:
+          - key: service.name
+            value: application
+        spanStartTimeShift: '10m'
+        spanEndTimeShift: '-10m'
+        queries:
+          - name: HTTP request rate
+            query: 'sum by (method, uri, status) (rate(http_server_requests_seconds_count{$$__tags,job="wallet-app"}[5m]))'
+          - name: HTTP P95 latency
+            query: 'histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{$$__tags,job="wallet-app"}[5m])))'
+          - name: Hikari pending connections
+            query: 'hikaricp_connections_pending{$$__tags,job="wallet-app"}'
+          - name: Hikari active connections
+            query: 'hikaricp_connections_active{$$__tags,job="wallet-app"}'
       nodeGraph:
         enabled: true
