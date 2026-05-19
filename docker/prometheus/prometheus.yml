@@ -9,9 +9,6 @@ scrape_configs:
     scrape_interval: 10s
     static_configs:
       - targets: ['app:8080']
-        labels:
-          application: 'electronic-wallet'
-          environment: '${DEPLOYMENT_ENV:-local}'
 
   # Prometheus self-monitoring
   - job_name: 'prometheus'

@@ -26,7 +26,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "rate(http_server_requests_seconds_count{application=\"electronic-wallet\"}[5m])",
+          "expr": "sum by (method, uri, status) (rate(http_server_requests_seconds_count{application=\"electronic-wallet\",job=\"wallet-app\",uri=~\"/api/.*\"}[5m]))",
           "legendFormat": "{{method}} {{uri}} {{status}}"
         }
       ],
@@ -41,7 +41,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "rate(http_server_requests_seconds_count{application=\"electronic-wallet\",status=~\"5..\"}[5m])",
+          "expr": "sum by (method, uri, status) (rate(http_server_requests_seconds_count{application=\"electronic-wallet\",job=\"wallet-app\",uri=~\"/api/.*\",status=~\"5..\"}[5m]))",
           "legendFormat": "{{method}} {{uri}} {{status}}"
         }
       ],
@@ -56,12 +56,12 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, rate(http_server_requests_seconds_bucket{application=\"electronic-wallet\"}[5m]))",
-          "legendFormat": "P95"
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"electronic-wallet\",job=\"wallet-app\",uri=~\"/api/.*\"}[5m])))",
+          "legendFormat": "P95 API overall"
         },
         {
-          "expr": "histogram_quantile(0.99, rate(http_server_requests_seconds_bucket{application=\"electronic-wallet\"}[5m]))",
-          "legendFormat": "P99"
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"electronic-wallet\",job=\"wallet-app\",uri=~\"/api/.*\"}[5m])))",
+          "legendFormat": "P99 API overall"
         }
       ],
       "fieldConfig": {
@@ -75,16 +75,16 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "jvm_memory_used_bytes{application=\"electronic-wallet\",area=\"heap\"}",
-          "legendFormat": "Heap Used"
+          "expr": "sum(jvm_memory_used_bytes{application=\"electronic-wallet\",job=\"wallet-app\",area=\"heap\"})",
+          "legendFormat": "Heap Used total"
         },
         {
-          "expr": "jvm_memory_max_bytes{application=\"electronic-wallet\",area=\"heap\"}",
-          "legendFormat": "Heap Max"
+          "expr": "sum(jvm_memory_max_bytes{application=\"electronic-wallet\",job=\"wallet-app\",area=\"heap\"})",
+          "legendFormat": "Heap Max total"
         },
         {
-          "expr": "jvm_memory_used_bytes{application=\"electronic-wallet\",area=\"nonheap\"}",
-          "legendFormat": "Non-Heap Used"
+          "expr": "sum(jvm_memory_used_bytes{application=\"electronic-wallet\",job=\"wallet-app\",area=\"nonheap\"})",
+          "legendFormat": "Non-Heap Used total"
         }
       ],
       "fieldConfig": {
@@ -98,7 +98,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "rate(jvm_gc_pause_seconds_sum{application=\"electronic-wallet\"}[5m])",
+          "expr": "sum by (action, cause) (rate(jvm_gc_pause_seconds_sum{application=\"electronic-wallet\",job=\"wallet-app\"}[5m]))",
           "legendFormat": "{{action}} {{cause}}"
         }
       ],
@@ -113,8 +113,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "jvm_threads_live_threads{application=\"electronic-wallet\"}",
-          "legendFormat": "Live Threads"
+          "expr": "sum(jvm_threads_live_threads{application=\"electronic-wallet\",job=\"wallet-app\"})",
+          "legendFormat": "Live Threads total"
         }
       ],
       "fieldConfig": {
@@ -128,7 +128,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "process_cpu_usage{application=\"electronic-wallet\"}",
+          "expr": "avg(process_cpu_usage{application=\"electronic-wallet\",job=\"wallet-app\"})",
           "legendFormat": "CPU"
         }
       ],
@@ -143,20 +143,20 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "hikaricp_connections_active{application=\"electronic-wallet\"}",
-          "legendFormat": "Active"
+          "expr": "sum(hikaricp_connections_active{application=\"electronic-wallet\",job=\"wallet-app\"})",
+          "legendFormat": "Active total"
         },
         {
-          "expr": "hikaricp_connections_idle{application=\"electronic-wallet\"}",
-          "legendFormat": "Idle"
+          "expr": "sum(hikaricp_connections_idle{application=\"electronic-wallet\",job=\"wallet-app\"})",
+          "legendFormat": "Idle total"
         },
         {
-          "expr": "hikaricp_connections_pending{application=\"electronic-wallet\"}",
-          "legendFormat": "Pending"
+          "expr": "sum(hikaricp_connections_pending{application=\"electronic-wallet\",job=\"wallet-app\"})",
+          "legendFormat": "Pending total"
         },
         {
-          "expr": "hikaricp_connections_max{application=\"electronic-wallet\"}",
-          "legendFormat": "Max"
+          "expr": "sum(hikaricp_connections_max{application=\"electronic-wallet\",job=\"wallet-app\"})",
+          "legendFormat": "Max total"
         }
       ],
       "fieldConfig": {
@@ -164,14 +164,14 @@
       }
     },
     {
-      "title": "Redis Command Latency",
+      "title": "Redis Command P95 Latency",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "redis_commands_duration_seconds_total",
-          "legendFormat": "{{cmd}}"
+          "expr": "histogram_quantile(0.95, sum by (cmd, le) (rate(redis_commands_latencies_usec_bucket{cmd=~\"get|setex|del|keys\"}[5m]))) / 1000000",
+          "legendFormat": "p95 {{cmd}}"
         }
       ],
       "fieldConfig": {

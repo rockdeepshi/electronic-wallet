@@ -37,5 +37,7 @@ datasources:
     jsonData:
       search:
         hide: false
+      serviceMap:
+        datasourceUid: prometheus
       nodeGraph:
         enabled: true

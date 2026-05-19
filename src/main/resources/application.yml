@@ -93,6 +93,7 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+      environment: ${DEPLOYMENT_ENV:local}
     distribution:
       percentiles-histogram:
         http.server.requests: true
@@ -101,6 +102,7 @@ management:
   observations:
     key-values:
       application: ${spring.application.name}
+      environment: ${DEPLOYMENT_ENV:local}
 
 # Cache TTL config (used by TransactionFirstPageCache)
 cache:

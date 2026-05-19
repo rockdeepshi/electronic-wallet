@@ -1,73 +1,61 @@
 // Grafana Alloy configuration
-// Collects logs, metrics, and traces and forwards them to LGTM stack
+// Collects logs and traces and forwards them to LGTM stack.
+// Application metrics are scraped directly by Prometheus to avoid duplicate series.
 
 // --- Logs: collect Docker container logs and send to Loki ---
 loki.write "default" {
-  endpoint {
-    url = "http://loki:3100/loki/api/v1/push"
-  }
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
 }
 
 // Discover Docker containers
 discovery.docker "containers" {
-  host = "unix:///var/run/docker.sock"
+	host = "unix:///var/run/docker.sock"
 }
 
 // Scrape container stdout logs
 discovery.relabel "container_logs" {
-  targets = discovery.docker.containers.targets
+	targets = discovery.docker.containers.targets
 
-  rule {
-    source_labels = ["__meta_docker_container_name"]
-    target_label  = "container"
-  }
-  rule {
-    source_labels = ["__meta_docker_container_log_stream"]
-    target_label  = "stream"
-  }
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_log_stream"]
+		target_label  = "stream"
+	}
 }
 
 loki.source.docker "app" {
-  host       = "unix:///var/run/docker.sock"
-  targets    = discovery.relabel.container_logs.output
-  forward_to = [loki.write.default.receiver]
-}
-
-// --- Metrics: scrape app and forward to Prometheus remote write ---
-prometheus.remote_write "default" {
-  endpoint {
-    url = "http://prometheus:9090/api/v1/write"
-  }
-}
-
-prometheus.scrape "wallet_app" {
-  targets = [
-    {"__address__" = "app:8080"},
-  ]
-  metrics_path = "/actuator/prometheus"
-  scrape_interval = "10s"
-  forward_to     = [prometheus.remote_write.default.receiver]
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.container_logs.output
+	forward_to = [loki.write.default.receiver]
 }
 
 // --- Traces: receive OTLP and forward to Tempo ---
 otelcol.receiver.otlp "default" {
-  grpc {
-    endpoint = "0.0.0.0:4317"
-  }
-  http {
-    endpoint = "0.0.0.0:4318"
-  }
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
 
-  output {
-    traces  = [otelcol.exporter.otlp.tempo.input]
-  }
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		traces = [otelcol.exporter.otlp.tempo.input]
+	}
 }
 
 otelcol.exporter.otlp "tempo" {
-  client {
-    endpoint = "tempo:4317"
-    tls {
-      insecure = true
-    }
-  }
+	client {
+		endpoint = "tempo:4317"
+
+		tls {
+			insecure = true
+		}
+	}
 }
