@@ -11,7 +11,7 @@ import java.util.Collections;
 /**
  * Authenticated principal that carries the public user identifier for observability context.
  */
-public class WalletUserDetails implements UserDetails {
+public final class WalletUserDetails implements UserDetails {
 
     private final String username;
     private final String password;
