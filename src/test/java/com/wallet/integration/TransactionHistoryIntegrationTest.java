@@ -1,5 +1,10 @@
 package com.wallet.integration;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.wallet.dto.CursorPageResponse;
 import com.wallet.dto.TransactionResponse;
 import com.wallet.dto.TransferRequest;
@@ -19,6 +24,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Cursor pagination tests against real MyBatis SQL and MySQL ordering.
  */
+@Epic("Electronic Wallet")
+@Feature("Transaction History")
+@Tag("integration")
+@DisplayName("交易历史游标分页集成测试")
 @SpringBootTest
 class TransactionHistoryIntegrationTest extends AbstractWalletIntegrationTest {
 
@@ -26,6 +35,8 @@ class TransactionHistoryIntegrationTest extends AbstractWalletIntegrationTest {
     private AccountService accountService;
 
     @Test
+    @Story("Cursor pagination")
+    @DisplayName("游标分页应稳定返回交易记录且无重复或缺口")
     void cursorPaginationReturnsStablePagesWithoutDuplicatesOrGaps() {
         Wallet source = createWallet("source", "1000.00");
         Wallet target = createWallet("target", "0.00");

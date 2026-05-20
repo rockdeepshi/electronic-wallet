@@ -1,5 +1,10 @@
 package com.wallet.integration;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +22,11 @@ import static org.awaitility.Awaitility.await;
 /**
  * Kafka integration tests for transfer notification consumer behavior.
  */
+@Epic("Electronic Wallet")
+@Feature("Kafka Notification Consumer")
+@Tag("integration")
+@Tag("kafka")
+@DisplayName("Kafka 转账通知消费者集成测试")
 @SpringBootTest
 @EmbeddedKafka(
         partitions = 1,
@@ -36,6 +46,8 @@ class TransferNotificationConsumerIntegrationTest extends AbstractWalletIntegrat
     private KafkaTemplate<String, String> kafkaTemplate;
 
     @Test
+    @Story("Idempotent message consumption")
+    @DisplayName("消费者应处理转账事件并幂等记录 processed_event")
     @SuppressWarnings("null")
     void consumesTransferEventAndRecordsProcessedEventIdempotently() throws Exception {
         String eventId = UUID.randomUUID().toString();

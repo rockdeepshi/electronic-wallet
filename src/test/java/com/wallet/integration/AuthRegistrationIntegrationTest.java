@@ -1,5 +1,10 @@
 package com.wallet.integration;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.wallet.dto.AuthResponse;
@@ -25,6 +30,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Registration tests that require real inserts, generated ids, unique indexes, and transactions.
  */
+@Epic("Electronic Wallet")
+@Feature("Authentication")
+@Tag("integration")
+@DisplayName("认证注册集成测试")
 @SpringBootTest
 class AuthRegistrationIntegrationTest extends AbstractWalletIntegrationTest {
 
@@ -35,6 +44,8 @@ class AuthRegistrationIntegrationTest extends AbstractWalletIntegrationTest {
     private PasswordEncoder encoder;
 
     @Test
+    @Story("User registration")
+    @DisplayName("注册成功后应创建用户、默认账户、哈希密码和 token")
     void registerCreatesUserDefaultAccountHashedPasswordAndToken() {
         AuthResponse response = authService.register(registerRequest("alice", "password123"));
 
@@ -55,6 +66,8 @@ class AuthRegistrationIntegrationTest extends AbstractWalletIntegrationTest {
     }
 
     @Test
+    @Story("Duplicate registration protection")
+    @DisplayName("并发重复注册时只允许一个用户和账户创建")
     void concurrentDuplicateRegistrationLeavesOnlyOneUserAndOneAccount() throws Exception {
         int workers = 2;
         AtomicInteger successes = new AtomicInteger();

@@ -1,5 +1,10 @@
 package com.wallet.controller;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wallet.dto.AuthResponse;
 import com.wallet.dto.LoginRequest;
@@ -27,6 +32,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Integration tests for AuthController.
  */
+@Epic("Electronic Wallet")
+@Feature("Authentication API")
+@Tag("controller")
+@DisplayName("认证接口 Controller 测试")
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -42,6 +51,8 @@ class AuthControllerTest {
     private AuthService authService;
 
     @Test
+    @Story("User registration")
+    @DisplayName("注册成功时应创建用户、默认账户并返回 token 与 publicUserId")
     void register_Success() throws Exception {
         RegisterRequest request = new RegisterRequest();
         request.setUsername("testuser");
@@ -68,6 +79,7 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("注册请求参数非法时应返回 400 且不调用服务层")
     void register_InvalidRequest_ReturnsBadRequest() throws Exception {
         RegisterRequest request = new RegisterRequest();
         request.setUsername(""); // Invalid empty username
@@ -82,6 +94,7 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("注册重复用户名时应返回 400 错误响应")
     void register_DuplicateUsername_ReturnsBadRequest() throws Exception {
         RegisterRequest request = new RegisterRequest();
         request.setUsername("existinguser");
@@ -100,6 +113,8 @@ class AuthControllerTest {
     }
 
     @Test
+    @Story("Login API")
+    @DisplayName("登录接口成功时应返回 token、publicUserId 和用户名")
     void login_Success() throws Exception {
         LoginRequest request = new LoginRequest();
         request.setUsername("testuser");
@@ -122,6 +137,7 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("登录凭证错误时应返回 401 错误响应")
     void login_InvalidCredentials_ReturnsUnauthorized() throws Exception {
         LoginRequest request = new LoginRequest();
         request.setUsername("testuser");

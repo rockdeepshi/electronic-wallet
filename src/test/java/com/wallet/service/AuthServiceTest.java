@@ -11,7 +11,12 @@ import com.wallet.model.User;
 import com.wallet.repository.UserMapper;
 import com.wallet.repository.AccountMapper;
 import com.wallet.security.JwtTokenProvider;
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +33,10 @@ import static org.mockito.Mockito.*;
 /**
  * Unit tests for AuthService.
  */
+@Epic("Electronic Wallet")
+@Feature("Authentication Service")
+@Tag("unit")
+@DisplayName("认证服务单元测试")
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTest {
 
@@ -68,6 +77,8 @@ class AuthServiceTest {
     }
 
     @Test
+    @Story("User registration")
+    @DisplayName("注册成功时应创建用户、默认账户并返回 token 与 publicUserId")
     void register_Success() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
@@ -106,6 +117,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("注册重复用户名时应抛出非法操作异常")
     void register_DuplicateUsername_ThrowsException() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
@@ -116,6 +128,8 @@ class AuthServiceTest {
     }
 
     @Test
+    @Story("User login")
+    @DisplayName("登录成功时应校验密码并返回 token 与 publicUserId")
     void login_Success() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
@@ -133,6 +147,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("密码错误登录时应抛出认证异常")
     void login_InvalidPassword_ThrowsException() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
@@ -143,6 +158,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("用户不存在登录时应抛出认证异常")
     void login_UserNotFound_ThrowsException() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
@@ -152,6 +168,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("按用户名查询用户成功时应返回用户")
     void findByUsername_Success() {
         // Given
         when(userMapper.selectOne(any(QueryWrapper.class))).thenReturn(testUser);
@@ -165,6 +182,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @DisplayName("按用户 ID 查询用户成功时应返回用户")
     void findById_Success() {
         // Given
         when(userMapper.selectById(1L)).thenReturn(testUser);

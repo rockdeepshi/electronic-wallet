@@ -1,5 +1,10 @@
 package com.wallet.e2e;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +31,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * End-to-end smoke test through the real HTTP stack, security filters, service layer, and MySQL.
  */
+@Epic("Electronic Wallet")
+@Feature("Wallet E2E Flow")
+@Tag("e2e")
+@DisplayName("钱包 HTTP 端到端流程测试")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class WalletFlowE2ETest extends AbstractWalletIntegrationTest {
 
@@ -36,6 +45,8 @@ class WalletFlowE2ETest extends AbstractWalletIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
+    @Story("Happy path")
+    @DisplayName("用户可通过真实 HTTP 完成注册、登录、转账、查询余额和交易记录")
     void userCanRegisterLoginTransferAndReadBalanceAndTransactionsOverHttp() throws Exception {
         JsonNode aliceRegistration = register("alice", "password123");
         JsonNode bobRegistration = register("bob", "password123");
@@ -88,6 +99,8 @@ class WalletFlowE2ETest extends AbstractWalletIntegrationTest {
     }
 
     @Test
+    @Story("Authentication required")
+    @DisplayName("受保护 HTTP 接口应拒绝匿名用户")
     void protectedHttpEndpointRejectsAnonymousUser() {
         ResponseEntity<String> response = restTemplate.getForEntity("/api/account/balance", String.class);
 

@@ -207,12 +207,15 @@ open target/pit-reports/index.html
 | 单元测试 | `mvn test -Dtest='!com.wallet.integration.**,!com.wallet.e2e.**'` | 原始结果：`target/surefire-reports/`；HTML：`mvn surefire-report:report-only && open target/reports/surefire.html` |
 | 集成测试 | `mvn test -Dtest='com.wallet.integration.**'` | 同上，报告中会显示 `com.wallet.integration.*` 每个用例的通过/失败/跳过和耗时 |
 | E2E 测试 | `mvn test -Dtest='com.wallet.e2e.**'` | 同上，报告中会显示 `com.wallet.e2e.*` 每个 HTTP 流程用例结果 |
+| Allure 测试报告 | `mvn verify -Ptest-report` | `open target/allure-report/index.html`；报告展示 `@DisplayName`、`@Tag`、Allure `Feature/Story`、通过/失败和耗时 |
 | 覆盖率 | `mvn test jacoco:report` 或 `mvn verify` | `open target/site/jacoco/index.html` |
 | 变异测试 | `mvn org.pitest:pitest-maven:mutationCoverage` | `open target/pit-reports/index.html` |
 | CDC 冒烟 | `mvn verify -Pcdc-smoke -DskipTests -Djacoco.skip=true` | Maven 会启动 compose CDC 脚本；终端输出会显示插入的 `event_id` 是否到达 Kafka topic |
 | 性能测试 | `bash scripts/seed-perf-data.sh && set -a && source target/perf.env && set +a && k6 run perf/01-smoke.js` | 终端摘要；如需保存：`k6 run --summary-export target/k6-summary.json perf/01-smoke.js` |
 
 > `maven-surefire-plugin` 负责执行 JUnit 测试并生成 `target/surefire-reports/*.xml/*.txt`；`maven-surefire-report-plugin` 的 `report-only` 目标会把已有测试结果渲染成 `target/reports/surefire.html`。如果连续跑不同测试子集，报告通常反映最近一次测试输出，必要时先 `mvn clean`。
+>
+> Allure 已集成到 Maven：执行 `mvn test` 会写入 `target/allure-results`；执行 `mvn verify -Ptest-report` 会在 `target/allure-report` 生成可读报告。`test-report` profile 聚焦测试报告生成，会跳过 JaCoCo/Checkstyle 门禁；质量门禁仍使用常规 `mvn verify`。核心测试使用 JUnit `@DisplayName`/`@Tag` 和 Allure `@Feature`/`@Story` 标注用例作用、模块和层级。
 
 ### 1. 单元测试
 
@@ -249,7 +252,21 @@ mvn surefire-report:report-only
 open target/reports/surefire.html
 ```
 
-### 4. 覆盖率报告
+### 4. Allure 测试报告
+
+```bash
+# 运行测试并生成 Allure HTML 报告
+mvn verify -Ptest-report
+open target/allure-report/index.html
+
+# 只跑某一类 tag，例如 redis / kafka / security / integration / e2e
+mvn test -Dgroups=redis
+
+# 临时打开 Allure 本地报告服务
+mvn allure:serve
+```
+
+### 5. 覆盖率报告
 
 ```bash
 # 生成 JaCoCo 覆盖率报告；mvn verify 也会生成并执行覆盖率门禁
@@ -257,7 +274,7 @@ mvn test jacoco:report
 open target/site/jacoco/index.html
 ```
 
-### 5. CDC 冒烟测试（Debezium → Kafka）
+### 6. CDC 冒烟测试（Debezium → Kafka）
 
 ```bash
 # 需要 .env 存在；Maven 会通过 cdc-smoke profile 启动 compose CDC 冒烟脚本，
@@ -267,7 +284,7 @@ mvn verify -Pcdc-smoke -DskipTests -Djacoco.skip=true
 
 如需只调试脚本本身，也可以直接运行：`bash scripts/smoke-cdc-outbox.sh`。
 
-### 6. 性能测试
+### 7. 性能测试
 
 ```bash
 # 起整套服务

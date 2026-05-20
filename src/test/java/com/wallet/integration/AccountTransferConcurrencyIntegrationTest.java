@@ -1,5 +1,9 @@
 package com.wallet.integration;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wallet.dto.TransferRequest;
 import com.wallet.exception.InsufficientBalanceException;
@@ -24,6 +28,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Concurrency tests that require real InnoDB row locks and transaction behavior.
  */
+@Epic("Electronic Wallet")
+@Feature("Transfer Concurrency")
+@Tag("integration")
+@DisplayName("转账并发一致性集成测试")
 @SpringBootTest
 class AccountTransferConcurrencyIntegrationTest extends AbstractWalletIntegrationTest {
 
@@ -31,6 +39,7 @@ class AccountTransferConcurrencyIntegrationTest extends AbstractWalletIntegratio
     private AccountService accountService;
 
     @Test
+    @DisplayName("并发转账时不应透支源账户且总余额保持一致")
     void concurrentTransfersNeverOverdrawSourceAccount() throws Exception {
         Wallet source = createWallet("source", "100.00");
         Wallet target = createWallet("target", "0.00");
@@ -65,6 +74,7 @@ class AccountTransferConcurrencyIntegrationTest extends AbstractWalletIntegratio
     }
 
     @Test
+    @DisplayName("双向并发转账不应死锁且总余额保持一致")
     void concurrentReverseTransfersDoNotDeadlockAndPreserveTotalBalance() throws Exception {
         Wallet first = createWallet("first", "1000.00");
         Wallet second = createWallet("second", "1000.00");

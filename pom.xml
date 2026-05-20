@@ -26,6 +26,8 @@
         <testcontainers.version>2.0.5</testcontainers.version>
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <commons-io.version>2.16.1</commons-io.version>
+        <allure.version>2.29.0</allure.version>
+        <allure.maven.version>2.15.2</allure.maven.version>
         <!-- Override Spring Boot 3.2.x BOM (1.18.30) to support JDK 21+/23/24.
              Required because some dev machines run JDK 23+, which earlier
              Lombok versions cannot process — annotation-generated getters
@@ -147,6 +149,12 @@
             <artifactId>spring-kafka-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>io.qameta.allure</groupId>
+            <artifactId>allure-junit5</artifactId>
+            <version>${allure.version}</version>
+            <scope>test</scope>
+        </dependency>
 
         <!-- Testcontainers -->
         <dependency>
@@ -222,6 +230,29 @@
                             <artifactId>lombok</artifactId>
                         </exclude>
                     </excludes>
+                </configuration>
+            </plugin>
+
+            <!-- Test execution: write Allure result files during mvn test. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <allure.results.directory>${project.build.directory}/allure-results</allure.results.directory>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+
+            <!-- Allure report: run mvn allure:report or mvn verify -Ptest-report. -->
+            <plugin>
+                <groupId>io.qameta.allure</groupId>
+                <artifactId>allure-maven</artifactId>
+                <version>${allure.maven.version}</version>
+                <configuration>
+                    <reportVersion>${allure.version}</reportVersion>
+                    <resultsDirectory>${project.build.directory}/allure-results</resultsDirectory>
+                    <reportDirectory>${project.build.directory}/allure-report</reportDirectory>
                 </configuration>
             </plugin>
 
@@ -362,6 +393,40 @@
     </build>
 
     <profiles>
+        <!-- Activate with:  mvn verify -Ptest-report
+             Runs tests and generates a human-readable Allure report under target/allure-report. -->
+        <profile>
+            <id>test-report</id>
+            <properties>
+                <!-- Keep this profile focused on test execution + report generation. -->
+                <jacoco.skip>true</jacoco.skip>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>io.qameta.allure</groupId>
+                        <artifactId>allure-maven</artifactId>
+                        <executions>
+                            <execution>
+                                <id>generate-allure-report</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>report</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-checkstyle-plugin</artifactId>
+                        <configuration>
+                            <skip>true</skip>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
         <!-- Activate with:  mvn verify -Psecurity-scan
              Binds OWASP Dependency-Check to the 'verify' phase so CI can run a
              full security gate. CVSS >= 7 will fail the build. -->

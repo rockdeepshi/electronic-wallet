@@ -100,6 +100,7 @@ htmlcov/
 jacoco.exec
 pit-reports/
 dependency-check-report.html
+.allure/
 
 # ============================================================
 # Docker

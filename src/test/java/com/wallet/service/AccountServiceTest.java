@@ -1,5 +1,9 @@
 package com.wallet.service;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,6 +42,10 @@ import static org.mockito.Mockito.*;
 /**
  * Unit tests for AccountService.
  */
+@Epic("Electronic Wallet")
+@Feature("Account Service")
+@Tag("unit")
+@DisplayName("账户服务单元测试")
 @ExtendWith(MockitoExtension.class)
 class AccountServiceTest {
 
@@ -93,6 +101,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("查询余额成功时应返回账户余额和币种")
     void getBalance_Success() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -108,6 +117,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("查询不存在账户余额时应抛出资源不存在异常")
     void getBalance_AccountNotFound_ThrowsException() {
         // Given
         when(accountMapper.selectById(999L)).thenReturn(null);
@@ -117,6 +127,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("转账成功时应更新双方余额并写入交易记录")
     void transfer_Success() {
         // Given: both existence reads succeed and the atomic balance updates
         // each affect exactly one row.
@@ -143,6 +154,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("转账成功时应写入 outbox 并发布提交后事件")
     void transfer_Success_WritesOutboxEventAndPublishesAfterCommitEvent() throws Exception {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -187,6 +199,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("outbox 写入失败时应传播异常且不发布 Spring 事件")
     void transfer_OutboxWriteFailure_PropagatesAndDoesNotPublishSpringEvent() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -202,6 +215,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("反向账户 ID 转账时应优先锁定较小账户 ID")
     void transfer_ReverseIds_SuccessLocksLowerIdFirst() {
         // Given
         transferRequest.setFromAccountId(2L);
@@ -227,6 +241,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("同账户转账时应抛出非法操作异常")
     void transfer_SameAccount_ThrowsException() {
         // Given
         transferRequest.setToAccountId(1L);
@@ -236,6 +251,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("负数金额转账时应抛出非法操作异常")
     void transfer_NegativeAmount_ThrowsException() {
         // Given
         transferRequest.setAmount(new BigDecimal("-100.00"));
@@ -245,6 +261,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("零金额转账时应抛出非法操作异常")
     void transfer_ZeroAmount_ThrowsException() {
         // Given
         transferRequest.setAmount(BigDecimal.ZERO);
@@ -254,6 +271,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("余额不足时应抛出余额不足异常且不写交易和 outbox")
     void transfer_InsufficientBalance_ThrowsException() {
         // Given: the atomic UPDATE returns 0 because of the in-SQL guard
         // (balance + delta >= 0). This is the new source of truth for
@@ -278,6 +296,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("源账户不存在时应抛出资源不存在异常")
     void transfer_SourceAccountNotFound_ThrowsException() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(null);
@@ -288,6 +307,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("目标账户不存在时应抛出资源不存在异常")
     void transfer_TargetAccountNotFound_ThrowsException() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -299,6 +319,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("交易记录超过页大小时应返回下一页游标")
     void getTransactions_ReturnsPageWithNextCursorWhenMoreRowsExist() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -319,6 +340,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("交易首屏缓存命中时应跳过数据库查询并返回缓存页")
     void getTransactions_FirstPageCacheHit_SkipsDbQueryAndReturnsCachedPage() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -338,6 +360,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("交易记录最后一页应不返回下一页游标")
     void getTransactions_ReturnsLastPageWithoutNextCursor() {
         // Given
         when(accountMapper.selectById(1L)).thenReturn(sourceAccount);
@@ -356,6 +379,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("查询不存在账户交易记录时应抛出资源不存在异常")
     void getTransactions_AccountNotFound_ThrowsException() {
         // Given
         when(accountMapper.selectById(999L)).thenReturn(null);
@@ -366,6 +390,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("按用户 ID 查询账户成功时应返回账户")
     void getAccountByUserId_Success() {
         // Given
         when(accountMapper.selectOne(any(Wrapper.class))).thenReturn(sourceAccount);
@@ -379,6 +404,7 @@ class AccountServiceTest {
     }
 
     @Test
+    @DisplayName("按用户 ID 未找到账户时应抛出资源不存在异常")
     void getAccountByUserId_NotFound_ThrowsException() {
         // Given
         when(accountMapper.selectOne(any(Wrapper.class))).thenReturn(null);

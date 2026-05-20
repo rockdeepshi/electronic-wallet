@@ -5,7 +5,12 @@ import com.wallet.dto.TransactionResponse;
 import com.wallet.dto.TransferRequest;
 import com.wallet.model.Transaction;
 import com.wallet.service.AccountService;
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,6 +28,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Redis-backed integration tests for transaction first-page cache behavior.
  */
+@Epic("Electronic Wallet")
+@Feature("Redis Transaction Cache")
+@Tag("integration")
+@Tag("redis")
+@DisplayName("Redis 交易首屏缓存集成测试")
 @SpringBootTest
 class TransactionCacheRedisIntegrationTest extends AbstractWalletIntegrationTest {
 
@@ -59,6 +69,8 @@ class TransactionCacheRedisIntegrationTest extends AbstractWalletIntegrationTest
     }
 
     @Test
+    @Story("Cache-aside read path")
+    @DisplayName("首次交易列表查询应写入 Redis，后续同页查询应命中缓存")
     void firstPageQueryWritesAndReadsRedisCache() {
         Wallet source = createWallet("cache-source", "1000.00");
         Wallet target = createWallet("cache-target", "0.00");
@@ -81,6 +93,8 @@ class TransactionCacheRedisIntegrationTest extends AbstractWalletIntegrationTest
     }
 
     @Test
+    @Story("Cache invalidation")
+    @DisplayName("转账成功后应失效双方账户的交易首屏缓存")
     void successfulTransferInvalidatesCachedFirstPagesForBothAccounts() {
         Wallet source = createWallet("invalidate-source", "1000.00");
         Wallet target = createWallet("invalidate-target", "0.00");

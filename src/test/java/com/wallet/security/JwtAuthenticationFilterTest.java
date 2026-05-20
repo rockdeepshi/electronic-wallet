@@ -1,5 +1,10 @@
 package com.wallet.security;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import com.wallet.model.User;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.Test;
@@ -16,6 +21,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
+@Epic("Electronic Wallet")
+@Feature("Security")
+@Tag("unit")
+@Tag("security")
+@DisplayName("JWT 认证过滤器单元测试")
 @ExtendWith(MockitoExtension.class)
 class JwtAuthenticationFilterTest {
 
@@ -26,6 +36,8 @@ class JwtAuthenticationFilterTest {
     private CustomUserDetailsService userDetailsService;
 
     @Test
+    @Story("MDC observability context")
+    @DisplayName("认证请求应在 FilterChain 期间写入 public_user_id MDC 并在结束后清理")
     void authenticatedRequestAddsPublicUserIdToMdcDuringFilterChainAndClearsAfterwards() throws Exception {
         JwtAuthenticationFilter filter = new JwtAuthenticationFilter(tokenProvider, userDetailsService);
         MockHttpServletRequest request = new MockHttpServletRequest();

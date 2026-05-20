@@ -1,5 +1,10 @@
 package com.wallet.integration;
 
+import io.qameta.allure.Epic;
+import io.qameta.allure.Feature;
+import io.qameta.allure.Story;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,6 +30,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>If this test passes in CI, the wiring "compose-style local dev →
  * Testcontainers in CI" is proven correct.
  */
+@Epic("Electronic Wallet")
+@Feature("Test Infrastructure")
+@Tag("integration")
+@DisplayName("Testcontainers MySQL 基础设施测试")
 @SpringBootTest
 class TestcontainersIntegrationTest extends AbstractMySqlIntegrationTest {
 
@@ -32,6 +41,8 @@ class TestcontainersIntegrationTest extends AbstractMySqlIntegrationTest {
     private DataSource dataSource;
 
     @Test
+    @Story("MySQL test environment")
+    @DisplayName("MySQL 容器应启动并完成 Flyway schema 初始化")
     void mysqlContainerIsRunningAndSchemaApplied() throws Exception {
         assertThat(MYSQL.isRunning()).as("MySQL container running").isTrue();
 
