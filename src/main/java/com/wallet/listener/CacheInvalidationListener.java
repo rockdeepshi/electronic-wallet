@@ -18,7 +18,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Component
 public class CacheInvalidationListener {
 
-    private static final Logger log = LoggerFactory.getLogger(CacheInvalidationListener.class);
+    private static final Logger LOG = LoggerFactory.getLogger(CacheInvalidationListener.class);
 
     private final TransactionFirstPageCache firstPageCache;
 
@@ -28,7 +28,7 @@ public class CacheInvalidationListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onTransferCompleted(TransferCompletedEvent event) {
-        log.info("AFTER_COMMIT: invalidating first-page cache for fromAccount={}, toAccount={}",
+        LOG.info("AFTER_COMMIT: invalidating first-page cache for fromAccount={}, toAccount={}",
                 event.getFromAccountId(), event.getToAccountId());
         firstPageCache.invalidate(event.getFromAccountId());
         firstPageCache.invalidate(event.getToAccountId());

@@ -31,11 +31,25 @@ public class TransferCompletedEvent {
         this.eventType = eventType;
     }
 
-    public String getEventId() { return eventId; }
-    public Long getTransactionId() { return transactionId; }
-    public Long getFromAccountId() { return fromAccountId; }
-    public Long getToAccountId() { return toAccountId; }
-    public BigDecimal getAmount() { return amount; }
-    public String getStatus() { return status; }
-    public String getEventType() { return eventType; }
+    public String getEventId() {
+        return eventId;
+    }
+    public Long getTransactionId() {
+        return transactionId;
+    }
+    public Long getFromAccountId() {
+        return fromAccountId;
+    }
+    public Long getToAccountId() {
+        return toAccountId;
+    }
+    public BigDecimal getAmount() {
+        return amount;
+    }
+    public String getStatus() {
+        return status;
+    }
+    public String getEventType() {
+        return eventType;
+    }
 }

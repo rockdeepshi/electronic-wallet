@@ -24,7 +24,7 @@ import java.util.Set;
 @Component
 public class TransactionFirstPageCache {
 
-    private static final Logger log = LoggerFactory.getLogger(TransactionFirstPageCache.class);
+    private static final Logger LOG = LoggerFactory.getLogger(TransactionFirstPageCache.class);
     private static final String KEY_PREFIX = "tx:first:";
 
     private final RedisTemplate<String, Object> redisTemplate;
@@ -55,14 +55,14 @@ public class TransactionFirstPageCache {
         try {
             Object cached = redisTemplate.opsForValue().get(key);
             if (cached instanceof CursorPageResponse) {
-                log.debug("Cache HIT for key={}", key);
+                LOG.debug("Cache HIT for key={}", key);
                 return (CursorPageResponse<TransactionResponse>) cached;
             }
-            log.debug("Cache MISS for key={}", key);
+            LOG.debug("Cache MISS for key={}", key);
             return null;
         } catch (Exception e) {
             // Cache failures must NOT break the business flow — fall back to DB
-            log.warn("Redis read failed for key={}, falling back to DB", key, e);
+            LOG.warn("Redis read failed for key={}, falling back to DB", key, e);
             return null;
         }
     }
@@ -74,9 +74,9 @@ public class TransactionFirstPageCache {
         String key = buildKey(accountId, size);
         try {
             redisTemplate.opsForValue().set(key, page, ttl);
-            log.debug("Cache PUT for key={}, ttl={}", key, ttl);
+            LOG.debug("Cache PUT for key={}, ttl={}", key, ttl);
         } catch (Exception e) {
-            log.warn("Redis write failed for key={}", key, e);
+            LOG.warn("Redis write failed for key={}", key, e);
         }
     }
 
@@ -95,11 +95,11 @@ public class TransactionFirstPageCache {
             Set<String> keys = redisTemplate.keys(pattern);
             if (keys != null && !keys.isEmpty()) {
                 redisTemplate.delete(keys);
-                log.debug("Cache INVALIDATE for pattern={}, deleted {} keys", pattern, keys.size());
+                LOG.debug("Cache INVALIDATE for pattern={}, deleted {} keys", pattern, keys.size());
             }
         } catch (Exception e) {
             // Invalidation failure is acceptable — short TTL will eventually expire stale data
-            log.warn("Cache invalidation failed for pattern={}, TTL will expire stale data", pattern, e);
+            LOG.warn("Cache invalidation failed for pattern={}, TTL will expire stale data", pattern, e);
         }
     }
 }
