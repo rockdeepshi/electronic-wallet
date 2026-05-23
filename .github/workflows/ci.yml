@@ -1,23 +1,23 @@
 # =============================================================
 # CI Pipeline — electronic-wallet
 # -------------------------------------------------------------
-# Layered design (industry standard for JVM services):
+# Layered design using JUnit5 @Tag for test grouping:
 #
-#   1. lint         (秒级)  — Checkstyle, fail-fast 风格门禁
-#   2. unit-test    (1~2m)  — 纯 JVM 单测，不依赖 Docker
-#   3. integration  (3~5m)  — 用 Testcontainers 起一次性真 MySQL，
-#                              先验证 Flyway migration，再覆盖 dao/repository/security 链路
-#   4. coverage-gate(并入)  — JaCoCo 在 verify 阶段强制 ≥80% line
-#   5. docker-build (PR 也跑) — 构建镜像验证 Dockerfile 不腐烂
-#                              （主干合并后才推到 registry）
-#   6. mutation     (手动)  — Pitest 太重，改为手动/夜间触发
+#   1. lint          (秒级)   — Checkstyle, fail-fast 风格门禁
+#   2. unit-test     (1~2m)   — @Tag("unit,controller,smoke"), H2 内存库，无容器
+#   3. integration   (3~5m)   — @Tag("integration"), Testcontainers MySQL
+#   4. e2e           (1~2m)   — @Tag("e2e"), Testcontainers + HTTP
+#   5. coverage-gate (秒级)   — 合并 2/3/4 的 jacoco-*.exec，不重跑测试，
+#                               JaCoCo check 强制 ≥80% line + ≥70% branch
+#   6. docker-build  (2~3m)   — 依赖 coverage-gate，构建镜像验证 Dockerfile
+#                               （主干合并后才 push 到 GHCR）
+#   7. mutation      (手动)   — Pitest，手动/夜间触发，不卡 PR
 #
 # 为什么这样分层：
+#   - 各层用 @Tag 自描述，CI 不需维护包名过滤规则
 #   - 单测失败立刻挂掉，不浪费 Docker 拉镜像时间
-#   - 集成测试用 Testcontainers，不用 GitHub services 模式：
-#       a) 容器生命周期与测试绑定，无串味风险
-#       b) 本地 mvn verify 与 CI 行为完全一致
-#       c) PR 阶段只迁移一次性数据库；失败的 migration 可直接在 PR 内修正，不污染共享库
+#   - 集成/E2E 用 Testcontainers，与本地 mvn test 行为一致
+#   - 覆盖率门禁通过合并 jacoco-*.exec 实现，各层测试不重跑
 #   - mutation testing 价值高但耗时（10min+），不该卡 PR
 # =============================================================
 name: CI
@@ -56,10 +56,13 @@ jobs:
         run: mvn $MAVEN_CLI_OPTS checkstyle:check
 
   # ---------------------------------------------------------
-  # 2. Unit tests — 不依赖任何容器
+  # 2. Unit / component tests — 无容器，H2 内存库
+  #    @Tag("unit")      纯 JVM 单测 (6)
+  #    @Tag("controller") Spring Context + MockMvc，MockBean service (1)
+  #    @Tag("smoke")     上下文加载冒烟测试 (1)
   # ---------------------------------------------------------
   unit-test:
-    name: Unit Tests
+    name: Unit & Component Tests
     runs-on: ubuntu-latest
     needs: lint
     timeout-minutes: 10
@@ -73,11 +76,16 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      # surefire 的 -Dtest 排除模式：不跑集成测试包
-      - name: Run unit tests
-        run: |
-          mvn $MAVEN_CLI_OPTS test \
-            -Dtest='!com.wallet.integration.**'
+      # controller + smoke 也用 H2 内存库，无容器依赖，合入本层
+      - name: Run unit, controller, smoke tests
+        run: mvn $MAVEN_CLI_OPTS test -Dgroups="unit,controller,smoke" -Djacoco.destFile=target/jacoco-unit.exec
+
+      - name: Upload unit test coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-unit
+          path: target/jacoco-unit.exec
 
       - name: Upload Surefire reports
         if: always()
@@ -87,17 +95,13 @@ jobs:
           path: target/surefire-reports/
 
   # ---------------------------------------------------------
-  # 3. Integration tests — 真 MySQL via Testcontainers
-  #    - 每次 job 使用一次性 MySQL 容器，不连接共享测试库
-  #    - Spring Boot 启动时执行 Flyway migration，验证 V*.sql 可从空库重放
-  #    - 只有 migration + 集成测试通过，后续 docker-build 才会执行
-  #    + JaCoCo coverage gate (≥80% line, ≥70% branch)
+  # 3. Integration tests — @Tag("integration")，Testcontainers MySQL
   # ---------------------------------------------------------
   integration-test:
     name: Integration Tests (Testcontainers)
     runs-on: ubuntu-latest
     needs: lint
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -108,24 +112,18 @@ jobs:
           distribution: 'temurin'
           cache: 'maven'
 
-      # ubuntu-latest runner 自带 Docker，Testcontainers 直接可用
       - name: Verify Docker is available
         run: docker version
 
-      # 这里不会迁移任何长期测试库/生产库；Flyway 只作用于 Testcontainers 临时 MySQL。
-      # 'verify' 阶段会触发 jacoco-check 规则；如果覆盖率不达标会失败。
-      - name: Run integration tests with coverage gate
-        run: |
-          mvn $MAVEN_CLI_OPTS verify \
-            -Dtest='com.wallet.integration.**,com.wallet.e2e.**,com.wallet.**Test' \
-            -DfailIfNoTests=false
+      - name: Run integration tests
+        run: mvn $MAVEN_CLI_OPTS test -Dgroups="integration" -Djacoco.destFile=target/jacoco-int.exec
 
-      - name: Upload coverage report
+      - name: Upload integration test coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jacoco-report
-          path: target/site/jacoco/
+          name: jacoco-int
+          path: target/jacoco-int.exec
 
       - name: Upload Surefire reports
         if: always()
@@ -135,14 +133,112 @@ jobs:
           path: target/surefire-reports/
 
   # ---------------------------------------------------------
-  # 4. Docker image build — 验证 Dockerfile 没腐烂
+  # 4. E2E tests — @Tag("e2e")，Testcontainers + 全 HTTP 栈
+  # ---------------------------------------------------------
+  e2e-test:
+    name: E2E Tests (Testcontainers)
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Verify Docker is available
+        run: docker version
+
+      - name: Run E2E tests
+        run: mvn $MAVEN_CLI_OPTS test -Dgroups="e2e" -Djacoco.destFile=target/jacoco-e2e.exec
+
+      - name: Upload E2E test coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-e2e
+          path: target/jacoco-e2e.exec
+
+      - name: Upload Surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-e2e
+          path: target/surefire-reports/
+
+  # ---------------------------------------------------------
+  # 5. Coverage gate — 合并各层 jacoco-*.exec，不重跑测试
+  #    依赖 unit / integration / e2e 全部通过后才执行，
+  #    下载三层 exec 文件 → merge → report → check 门禁
+  # ---------------------------------------------------------
+  coverage-gate:
+    name: Coverage Gate (JaCoCo)
+    runs-on: ubuntu-latest
+    needs: [unit-test, integration-test, e2e-test]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Download unit test coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: jacoco-unit
+
+      - name: Download integration test coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: jacoco-int
+
+      - name: Download E2E test coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: jacoco-e2e
+
+      # upload-artifact@v4 保留 workspace-relative 路径，移到 target/ 供 merge 使用
+      - name: Merge coverage data
+        run: |
+          mkdir -p target
+          cp jacoco-unit/target/jacoco-unit.exec target/ 2>/dev/null || \
+            cp jacoco-unit/jacoco-unit.exec target/
+          cp jacoco-int/target/jacoco-int.exec target/ 2>/dev/null || \
+            cp jacoco-int/jacoco-int.exec target/
+          cp jacoco-e2e/target/jacoco-e2e.exec target/ 2>/dev/null || \
+            cp jacoco-e2e/jacoco-e2e.exec target/
+          mvn $MAVEN_CLI_OPTS jacoco:merge@merge-results
+
+      - name: Generate coverage report
+        run: mvn $MAVEN_CLI_OPTS jacoco:report
+
+      - name: Check coverage thresholds
+        run: mvn $MAVEN_CLI_OPTS jacoco:check
+
+      - name: Upload JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco/
+
+  # ---------------------------------------------------------
+  # 6. Docker image build — 验证 Dockerfile 没腐烂
   #    PR 阶段：build only（不推）
-  #    main 合并：build + push（如配置了 registry secret）
+  #    main 合并：build + push
   # ---------------------------------------------------------
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest
-    needs: [unit-test, integration-test]
+    needs: coverage-gate
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -184,7 +280,7 @@ jobs:
           cache-from: type=gha
 
   # ---------------------------------------------------------
-  # 5. Mutation testing — 手动/夜间触发，PR 不跑
+  # 7. Mutation testing — 手动/夜间触发，PR 不跑
   # ---------------------------------------------------------
   mutation-test:
     name: Mutation Testing (Pitest)
